@@ -22,3 +22,5 @@ export { EditIcon } from './EditIcon';
 export { EraserIcon } from './EraserIcon';
 export { ImageRefreshIcon } from './ImageRefreshIcon';
 export { RowsIcon } from './RowsIcon';
+export { ZoomInIcon } from './ZoomInIcon';
+export { ZoomOutIcon } from './ZoomOutIcon';
