@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { chromium, type Browser, type CDPSession, type Page } from 'playwright-core';
 import * as cursor from './cursor.js';
 import type { Setting } from './writer';
 
@@ -71,6 +71,29 @@ export async function status(): Promise<Status> {
 export async function capture(tab: string): Promise<{ image: string; settings: Setting[] }> {
   const page = (await running()) ? await customizer() : undefined;
   if (!page) throw new Error('Open a widget in the SociableKIT customizer first.');
+  const cdp = await page.context().newCDPSession(page);
+  const { windowId } = await cdp.send('Browser.getWindowForTarget');
+  // Chrome stops drawing a minimized window or a tab in the background, which stalls the capture. Bring it back, also midway.
+  const wake = async () => {
+    const { bounds } = await cdp.send('Browser.getWindowBounds', { windowId });
+    if (bounds.windowState === 'minimized') await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+    // document.hidden is not reliable while the page is being driven, so check that it really draws.
+    const drawing = await page.evaluate(() => Promise.race([
+      new Promise<boolean>(r => requestAnimationFrame(() => r(true))), new Promise<boolean>(r => setTimeout(() => r(false), 700)),
+    ]));
+    if (!drawing) await page.bringToFront();
+  };
+  await wake();
+  const awake = setInterval(() => wake().catch(() => {}), 1000);
+  try {
+    return await captureTab(page, cdp, tab);
+  } finally {
+    clearInterval(awake);
+    await cdp.detach().catch(() => {});
+  }
+}
+
+async function captureTab(page: Page, cdp: CDPSession, tab: string) {
   const isPreview = tab === PREVIEW;
   if (!isPreview) {
     const labels = await page.locator(SEL.tab).evaluateAll(els => els.map(e => e.querySelector('span')?.textContent?.trim()));
@@ -84,7 +107,6 @@ export async function capture(tab: string): Promise<{ image: string; settings: S
 
   const target = page.locator(isPreview ? SEL.preview : SEL.panel).first();
   if (!(await target.count())) throw new Error(`Could not find ${isPreview ? 'the widget preview' : 'the settings panel'}.`);
-  const cdp = await page.context().newCDPSession(page);
   const hideCursor = (hide: boolean) => page.evaluate(h => {
     for (const id of ['ai-cursor', 'ai-buddy']) { const el = document.getElementById(id); if (el) el.style.visibility = h ? 'hidden' : ''; }
   }, hide);
@@ -113,7 +135,6 @@ export async function capture(tab: string): Promise<{ image: string; settings: S
     return { image: `data:image/png;base64,${data}`, settings };
   } finally {
     await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
-    await cdp.detach().catch(() => {});
     await hideCursor(false).catch(() => {});
     await cursor.say(page, '').catch(() => {});
   }

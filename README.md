@@ -5,7 +5,7 @@ Captures the settings tabs of a SociableKIT widget, places them on the blue back
 ## Install (Windows)
 
 1. Install [Google Chrome](https://www.google.com/chrome/).
-2. Run `Screenshot-Cards-Setup-1.1.0.exe`. It is not signed, so Windows may warn you: choose **More info**, then **Run anyway**.
+2. Run `Screenshot-Cards-Setup-1.1.1.exe`. It is not signed, so Windows may warn you: choose **More info**, then **Run anyway**.
 3. Open **Screenshot Cards** and click **Open SociableKIT**. Sign in with your own account in the Chrome window that opens.
 
 Copy is written inside the app. No AI account or API key is needed. To change the wording, edit the patterns in `lib/writer.ts`.

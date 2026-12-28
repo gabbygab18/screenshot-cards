@@ -96,7 +96,7 @@ export default function CapturePanel({ onCapture, onError }: Props) {
               Capture {picked.length} {picked.length === 1 ? 'section' : 'sections'}
             </Button>
           )}
-          <p className="text-sm text-muted-foreground">It only opens tabs. Your widget settings are never changed or saved.</p>
+          <p className="text-sm text-muted-foreground">It only opens tabs. Your widget settings are never changed or saved. The Chrome window can sit behind this one, but it comes back up if you minimize it.</p>
         </>
       )}
     </section>
