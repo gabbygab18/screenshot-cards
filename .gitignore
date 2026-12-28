@@ -1,0 +1,6 @@
+node_modules
+.next
+.profile
+next-env.d.ts
+*.tsbuildinfo
+release

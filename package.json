@@ -1,0 +1,80 @@
+{
+  "name": "screenshot-cards",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Turns SociableKIT widget settings into landing page images and copy.",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1",
+    "build": "next build",
+    "test": "node --test lib/cards.test.ts",
+    "app": "next build && node scripts/copy-assets.mjs && electron .",
+    "dist": "next build && node scripts/copy-assets.mjs && electron-builder --win"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "motion": "^15.0.3",
+    "next": "^16.5.3",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2"
+  },
+  "allowScripts": {
+    "electron": true
+  },
+  "build": {
+    "appId": "com.gab.screenshotcards",
+    "productName": "Screenshot Cards",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "extraResources": [
+      {
+        "from": ".next/standalone",
+        "to": "server",
+        "filter": [
+          "server.js",
+          "package.json",
+          ".next/**",
+          "public/**",
+          "lib/avatar.svg"
+        ]
+      },
+      {
+        "from": ".next/standalone/node_modules",
+        "to": "server/node_modules",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Screenshot Cards",
+      "artifactName": "Screenshot-Cards-Setup-${version}.${ext}"
+    }
+  }
+}
