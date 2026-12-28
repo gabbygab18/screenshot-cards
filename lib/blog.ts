@@ -1,13 +1,19 @@
 // Writes blog drafts on this computer, in the structure and voice of SociableKIT's published posts. No AI.
-import { nounFor } from './writer.ts';
+import type { Topic } from './plan.ts';
+import { nounFor, type Setting } from './writer.ts';
 
-export type Kind = 'story' | 'howto';
+export type Kind = 'story' | 'howto' | 'topic';
 export type Fields = {
   client: string; about: string; more: string; place: string; shares: string; visitors: string; result: string; // customer story
   builder: string; audience: string; // how-to
   widget: string; // both
 };
-export type Blog = { id: string; kind: Kind; fields: Fields; shots: string[]; title: string; meta: string; body: string; variant: number };
+export type Blog = { id: string; kind: Kind; fields: Fields; shots: string[]; title: string; meta: string; body: string; variant: number;
+  topic?: Topic; // the row of the blog plan this draft was started from
+  features?: string[]; // customer story: settings the user confirmed the client uses
+};
+/** A captured customizer tab: the only source for what a widget can do, so nothing is guessed. */
+export type Panel = { tab: string; settings: Setting[]; pic?: string };
 /** A screenshot from the library: `id` is the short form used inside the draft. */
 export type Pic = { id: string; tab: string; description: string };
 
@@ -82,16 +88,48 @@ export function missing(kind: Kind, f: Fields) {
   return need.filter(([k]) => !clean(f[k])).map(([, label]) => label);
 }
 
+/** Setting name as SociableKIT writes it. */
+export const settingName = (s: Setting) => s.label.replace(/\s*\*+\s*$/, '').replace(/\s+/g, ' ').trim();
+const and = (l: string[], word = 'and') => (l.length < 3 ? l.join(` ${word} `) : `${l.slice(0, -1).join(', ')}, ${word} ${l[l.length - 1]}`);
+const isTemplates = (tab: string) => /^templates?$/i.test(tab.trim());
+
+/** What a tab offers, using only names and choices read from it. */
+function facts({ tab, settings }: Panel) {
+  if (isTemplates(tab)) {
+    const pro = settings.filter(s => /\bPRO\b/.test(s.label)).length;
+    return `Choose from various ${pro && pro < settings.length ? 'FREE and PRO ' : ''}templates as a starting point.`;
+  }
+  const names = [...new Map(settings.map(s => [settingName(s), s.options ? `${settingName(s)} (${and(s.options, 'or')})` : settingName(s)])).values()].filter(Boolean);
+  return `${names.length > 8 ? `${names.slice(0, 8).join(', ')}, and more` : and(names)}.`;
+}
+
+/** Questions that a real setting of this widget answers. */
+function widgetFaq(panels: Panel[], items: string): [string, string][] {
+  const all = panels.filter(p => !isTemplates(p.tab)).flatMap(p => p.settings.map(s => ({ s, name: settingName(s), tab: p.tab })));
+  const ask = (test: (x: typeof all[number]) => boolean, q: string, a: (x: typeof all[number]) => string): [string, string][] => {
+    const hit = all.find(test);
+    return hit ? [[q, a(hit)]] : [];
+  };
+  const where = (x: { name: string; tab: string }) => `**${x.name}** in the **${x.tab}** tab`;
+  return [
+    ...ask(x => /^layout$/i.test(x.name) && !!x.s.options, 'Which layouts can I use?', x => `You can choose ${and(x.s.options!, 'or')}. Change it with ${where(x)}.`),
+    ...ask(x => /^(number of )?columns$/i.test(x.name), 'Can I change the number of columns?', x => `Yes. Use ${where(x)}.${x.s.options ? ` The choices are ${and(x.s.options)}.` : ''}`),
+    ...ask(x => x.s.toggle && /load more/i.test(x.name), `Can visitors load more ${items}?`, x => `Yes. Turn on ${where(x)}.`),
+    ...ask(x => x.s.toggle && /\bsearch\b/i.test(x.name), `Can visitors search the ${items}?`, x => `Yes. Turn on ${where(x)}.`),
+    ...ask(x => /^(order|sort( by| order)?)$/i.test(x.name), `Can I change the order of the ${items}?`, x => `Yes. Use ${where(x)}.${x.s.options ? ` The choices are ${and(x.s.options)}.` : ''}`),
+  ].slice(0, 3) as [string, string][];
+}
+
 /** Same input and variant always give the same draft. Raise `variant` for another version. */
-export function writeBlog(kind: Kind, f: Fields, pics: Pic[], variant = 0): Pick<Blog, 'title' | 'meta' | 'body'> {
+export function writeBlog(kind: Kind, f: Fields, pics: Pic[], variant = 0, panels: Panel[] = [], features: string[] = []): Pick<Blog, 'title' | 'meta' | 'body'> {
   const seed = [...(kind + f.client + f.widget + f.audience)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) + variant;
   const pick = (...o: string[]) => o[seed % o.length];
-  const { title, meta, parts } = (kind === 'story' ? story : howto)(f, pics, pick);
+  const { title, meta, parts } = kind === 'story' ? story(f, pics, pick, features) : howto(f, pics, pick, panels);
   return { title, meta, body: parts.filter(Boolean).join('\n\n') };
 }
 type Pick1 = (...o: string[]) => string;
 
-function story(f: Fields, pics: Pic[], pick: Pick1) {
+function story(f: Fields, pics: Pic[], pick: Pick1, features: string[]) {
   const w = widgetInfo(f.widget), client = clean(f.client);
   const s = /s$/i.test(client) ? `${client}\u2019` : `${client}\u2019s`;
   const about = clean(f.about).replace(/^(is|are)\s+/i, '');
@@ -114,7 +152,8 @@ function story(f: Fields, pics: Pic[], pick: Pick1) {
     '## Problem', problem,
     '## Solution',
     pick(`${client} uses SociableKIT\u2019s ${link} to show ${shares} directly on ${onSite}. The widget brings in content from ${w.from} and displays it in a layout that is easy to browse. The team does not have to add each ${w.item} to the website by hand.`,
-      `${client} found a simple answer in SociableKIT\u2019s ${link}. It displays ${shares} on ${onSite}, where ${visitors} can explore them. There is no need to copy each ${w.item} into the website.`),
+      `${client} found a simple answer in SociableKIT\u2019s ${link}. It displays ${shares} on ${onSite}, where ${visitors} can explore them. There is no need to copy each ${w.item} into the website.`)
+      + (features.length ? ` The setup uses ${features.length > 1 ? 'these widget settings' : 'this widget setting'}: ${and(features)}.` : ''),
     '## Results',
     pics.map(p => image(p, `${client} ${w.widgetName} on its website`)).join('\n\n'),
     [sentence(f.result),
@@ -133,7 +172,7 @@ function story(f: Fields, pics: Pic[], pick: Pick1) {
   };
 }
 
-function howto(f: Fields, pics: Pic[], pick: Pick1) {
+function howto(f: Fields, pics: Pic[], pick: Pick1, panels: Panel[]) {
   const w = widgetInfo(f.widget), b = BUILDERS[f.builder] ? f.builder : 'WordPress', { block, slug, steps: builderSteps } = BUILDERS[b];
   const who = clean(f.audience).replace(/^(a|an|the)\s+/i, '').replace(/\s*website$/i, '');
   const an = (t: string) => (/^(html\b|hour|(?!uni|us|eu|one)[aeiou])/i.test(t) ? 'an ' : 'a ') + t;
@@ -159,10 +198,13 @@ function howto(f: Fields, pics: Pic[], pick: Pick1) {
     [`Can I add ${thing} to ${b === 'HTML' ? 'an HTML website' : b} for free?`, 'Yes. The SociableKIT Free plan includes 1 widget, 1 source and 2,000 monthly views, with manual sync.'],
     [`Do I need to code to add ${w.many ? w.thing : `the ${w.thing}`}?`, `No. You copy one embed code and paste it into your ${b === 'HTML' ? 'page' : `${b} ${block}`}.`],
     [`Will new ${w.items} appear automatically?`, 'Yes, on paid plans. They sync on a schedule, so new content does not appear instantly. On the Free plan, you sync the widget yourself.'],
-    [`Can I choose which ${w.items} to show?`, `Yes. You can [moderate, filter and pin](${SITE}/manage/) ${w.items} before visitors see them.`],
-    ['Can I change how the widget looks?', 'Yes. You can change the layout, colors, fonts and more, so the widget matches your website.'],
+    // Without captured tabs, only say what SociableKIT offers for widgets in general.
+    ...(!panels.length || panels.some(p => /^moderation$/i.test(p.tab)) ? [[`Can I choose which ${w.items} to show?`, `Yes. You can [moderate, filter and pin](${SITE}/manage/) ${w.items} before visitors see them.`] as [string, string]] : []),
+    ['Can I change how the widget looks?', panels.length ? `Yes. The customizer has ${panels.length > 1 ? 'tabs' : 'a tab'} for ${and(panels.map(p => p.tab))}, so you can match the widget to your website.` : 'Yes. You can change the layout, colors, fonts and more, so the widget matches your website.'],
+    ...widgetFaq(panels, w.items),
   ];
-  const styled = pics.filter(p => p.description), plain = pics.filter(p => !p.description);
+  const inPanels = new Set(panels.map(p => p.pic));
+  const rest = pics.filter(p => !inPanels.has(p.id)), styled = rest.filter(p => p.description), plain = rest.filter(p => !p.description);
   const parts = [
     `To add ${thing} to ${whoSite}, create a free [${w.widgetName}](${w.page}) with SociableKIT, copy the embed code and paste it into ${b === 'HTML' ? 'your page' : `${an(block)} in ${b}`}. You do not need to write code. New ${w.items} sync on a schedule on paid plans, and manually on the Free plan.`,
     `${why} This guide shows how to create the widget, make it match your brand, and place it where ${who ? `people who visit ${whoSite}` : 'visitors'} will see it.`,
@@ -175,11 +217,14 @@ function howto(f: Fields, pics: Pic[], pick: Pick1) {
     steps([`Open the [SociableKIT widget page](https://v2.sociablekit.com/create/) and choose **${w.name}**.`, 'Enter the link, username or ID of your source.', `Wait for your ${w.items} to load in the preview.`]),
     plain.map(p => image(p, `${w.name}${p.tab ? ` ${p.tab}` : ''} in SociableKIT`)).join('\n\n'),
     '### Step 2: Match it to your brand',
-    `Choose a layout, then change the colors and fonts to fit your website.${styled.length ? ' These are the settings worth checking first.' : ''} Save your changes when the preview looks right.`,
+    panels.length ? 'Open the tabs in the customizer and adjust the settings you need. They are listed below. Save your changes when the preview looks right.'
+      : `Choose a layout, then change the colors and fonts to fit your website.${styled.length ? ' These are the settings worth checking first.' : ''} Save your changes when the preview looks right.`,
     ...styled.map(p => `**${p.tab}.** ${clean(p.description)}.\n\n${image(p, `${w.name} ${p.tab} settings in SociableKIT`)}`),
     `### Step 3: Paste the embed code into ${b === 'HTML' ? 'your page' : b}`,
     steps(['Click **Embed on website** in SociableKIT and copy the code.', ...builderSteps]),
     guide && who ? `For more detail, follow the [full guide for ${b}](${guide}).` : '',
+    ...(panels.length ? [`## What you can customize in the ${w.widgetName}`, 'These are the settings in the SociableKIT customizer, listed by tab.',
+      ...panels.map(p => `**${p.tab}:** ${facts(p)}${p.pic ? `\n\n${image({ id: p.pic, tab: p.tab, description: '' }, `${w.name} ${p.tab} settings in SociableKIT`)}` : ''}`)] : []),
     `## Where to place ${it} on ${whoSite}`,
     list(places),
     `Start with one page, check how it looks on a phone, then add ${it} to other pages if it helps.`,
@@ -204,7 +249,8 @@ function howto(f: Fields, pics: Pic[], pick: Pick1) {
 const esc = (t: string) => t.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 const inline = (t: string) => esc(t)
   .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g, '<a href="$2">$1</a>')
-  .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+  .replace(/\[(Write: [^\]]+)\]/g, '<mark>[$1]</mark>');
 /** Headings, lists, bold, links and images. `picture` gives the HTML for a screenshot. */
 export function toHtml(body: string, picture: (id: string, alt: string) => string) {
   return body.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean).map(b => {

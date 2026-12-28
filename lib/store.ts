@@ -1,6 +1,7 @@
 // The library: every screenshot and its settings, kept in this computer's IndexedDB.
 import type { Blog } from './blog';
 import type { Item, Shot } from './cards';
+import type { Topic } from './plan';
 
 type SavedItem = Omit<Item, 'shots'> & { shots: Omit<Shot, 'url' | 'thumbUrl'>[] };
 
@@ -42,10 +43,10 @@ export async function saveLibrary(items: Item[]) {
   saved = now;
 }
 
-/** Blog drafts are small, so they are kept as one list. */
-export async function loadBlogs(): Promise<Blog[]> {
-  return (await ask<Blog[] | undefined>((await open()).transaction('meta').objectStore('meta').get('blogs'))) ?? [];
-}
-export async function saveBlogs(blogs: Blog[]) {
-  await ask((await open()).transaction('meta', 'readwrite').objectStore('meta').put(blogs, 'blogs'));
-}
+// Blog drafts and the blog plan are small, so each is kept as one list.
+const loadList = async <T>(key: string) => (await ask<T[] | undefined>((await open()).transaction('meta').objectStore('meta').get(key))) ?? [];
+const saveList = async (key: string, list: unknown[]) => { await ask((await open()).transaction('meta', 'readwrite').objectStore('meta').put(list, key)); };
+export const loadBlogs = () => loadList<Blog>('blogs');
+export const saveBlogs = (blogs: Blog[]) => saveList('blogs', blogs);
+export const loadPlan = () => loadList<Topic>('plan');
+export const savePlan = (plan: Topic[]) => saveList('plan', plan);

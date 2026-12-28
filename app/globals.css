@@ -64,6 +64,7 @@
 .blog ul { list-style: disc; padding-left: 1.4rem; }
 .blog ol { list-style: decimal; padding-left: 1.4rem; }
 .blog li + li { margin-top: 0.3rem; }
+.blog mark { border-radius: 0.25rem; background: #fff1b8; padding: 0 0.25rem; }
 .blog a { color: var(--primary); text-decoration: underline; }
 .blog figure { display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; border-radius: 0.75rem; background: var(--muted); padding: 1rem; }
 .blog figure img { max-height: 24rem; max-width: 100%; }

@@ -1,5 +1,5 @@
 // Writes landing page copy on this computer: approved patterns per tab, filled with the settings read from the panel.
-export type Setting = { label: string; toggle: boolean };
+export type Setting = { label: string; toggle: boolean; options?: string[] };
 export type Copy = { title: string; description: string };
 
 /**

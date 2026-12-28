@@ -113,13 +113,15 @@ async function captureTab(page: Page, cdp: CDPSession, tab: string) {
   try {
     await hideCursor(true);
     const win = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    // The page measures in its own pixels, Chrome cuts the picture in screen pixels. They differ when the user zooms the page.
+    const zoom = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport.zoom ?? 1;
     // Grow the page until the panel no longer scrolls, at up to 3x sharpness. Images can add height, so measure twice.
     let height = win.h, scale = 3;
     for (let pass = 0; pass < 2; pass++) {
       height += await target.evaluate(el => { el.scrollTop = 0; return Math.max(0, el.scrollHeight - el.clientHeight); });
       height = Math.min(height, 12000);
-      scale = Math.min(3, 16000 / height); // Chrome cannot draw images taller than about 16,000 px
-      await cdp.send('Emulation.setDeviceMetricsOverride', { width: Math.max(win.w, 1280), height, deviceScaleFactor: scale, mobile: false });
+      scale = Math.min(3 / zoom, 16000 / (height * zoom)); // Chrome cannot draw images taller than about 16,000 px
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: Math.ceil(Math.max(win.w, 1280) * zoom), height: Math.ceil(height * zoom), deviceScaleFactor: scale, mobile: false });
       await target.evaluate(el => Promise.race([
         Promise.all([...el.querySelectorAll('img')].map(img => { img.loading = 'eager'; return img.decode().catch(() => {}); })),
         new Promise(r => setTimeout(r, 5000)),
@@ -128,10 +130,12 @@ async function captureTab(page: Page, cdp: CDPSession, tab: string) {
     }
     const box = await target.boundingBox();
     if (!box) throw new Error('The panel is hidden. Make the Chrome window wider and try again.');
-    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...box, scale: 1 } });
-    const settings = isPreview ? [] : await target.locator(SEL.setting).evaluateAll(els => els.map(e => ({
-      label: (e.textContent ?? '').trim(), toggle: e.classList.contains('toggle-label'),
-    })));
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: box.x * zoom, y: box.y * zoom, width: box.width * zoom, height: box.height * zoom, scale: 1 } });
+    const settings = isPreview ? [] : await target.locator(SEL.setting).evaluateAll(els => els.filter(e => e.checkVisibility()).map(e => {
+      // Choices of a dropdown or a row of buttons. Long lists, such as fonts, are left out.
+      const options = [...(e.closest('[data-field]')?.querySelectorAll('option:not([disabled]), .segment') ?? [])].map(o => (o.textContent ?? '').trim()).filter(Boolean);
+      return { label: (e.textContent ?? '').trim(), toggle: e.classList.contains('toggle-label'), ...(options.length > 1 && options.length < 9 && { options }) };
+    }));
     return { image: `data:image/png;base64,${data}`, settings };
   } finally {
     await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});

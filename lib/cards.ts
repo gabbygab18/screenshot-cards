@@ -10,10 +10,10 @@ type Run = [start: number, end: number];
 export type Analysis = { left: number; right: number; top: number; bottom: number; gaps: Run[]; fill: string };
 // `original` is the screenshot before any editing. The two addresses are made again each time the app opens.
 export type Shot = Analysis & { blob: Blob; thumb: Blob; original?: Blob; measure?: number; width: number; height: number; url: string; thumbUrl: string };
-export type Cuts = { a: number; b: number };
+export type Cut = { a: number; b: number }; // one card ends at a, the next starts at b
 export type Mode = 'auto' | 'one' | 'two';
 export type Item = {
-  id: string; shots: Shot[]; mode: Mode; cuts: Cuts;
+  id: string; shots: Shot[]; mode: Mode; cuts: Cut[]; // one fewer than the number of cards
   prefix: string; tab: string; widget: string;
   settings: Setting[]; // read from the panel, used to write the copy
   variant: number; // which version of the copy comes next
@@ -97,10 +97,33 @@ export function analyze({ data, width: w, height: h }: Pick<ImageData, 'data' | 
   return { left, right, top, bottom, gaps, fill: `rgb(${data[p]},${data[p + 1]},${data[p + 2]})` };
 }
 
-/** Left card = top..a, right card = b..bottom. Rows between b and a repeat on both, to even the heights. */
-export function suggestCuts({ top, bottom, gaps }: Analysis): Cuts {
+/** Where to cut for this many cards. Some rows repeat on two cards, to even the heights. */
+export function suggestCuts(s: Analysis, cards = 2): Cut[] {
+  if (cards === 2) return [cutInTwo(s)];
+  const { top, bottom, gaps } = s, each = (bottom - top) / cards;
+  if (gaps.length < cards - 1) return Array.from({ length: cards - 1 }, (_, i) => { const y = Math.round(top + each * (i + 1)); return { a: y, b: y }; });
+  // Choose the blank gaps that give the most even cards. best[g] = cheapest way for the current card to end at gap g.
+  const widest = Math.max(...gaps.map(g => g[1] - g[0]));
+  const cost = (from: number, to: number) => ((to - from) / each - 1) ** 2;
+  let best = gaps.map((g, i) => ({ cost: cost(top, g[0]), path: [i] }));
+  for (let n = 2; n < cards; n++) best = gaps.map((g, i) => {
+    let low = { cost: Infinity, path: [] as number[] };
+    for (let j = 0; j < i; j++) { const c = best[j].cost + cost(gaps[j][1], g[0]); if (c < low.cost) low = { cost: c, path: [...best[j].path, i] }; }
+    return low;
+  });
+  // Wide gaps sit between settings, narrow ones between a label and its field.
+  const total = best.map((x, i) => x.cost + cost(gaps[i][1], bottom) + x.path.reduce((n, g) => n + 0.1 * (1 - (gaps[g][1] - gaps[g][0]) / widest), 0));
+  const cuts = best[total.indexOf(Math.min(...total))].path.map(i => ({ a: gaps[i][0], b: gaps[i][1] }));
+  // Fill shorter cards with rows from the card before, or after for the first one.
+  const start = (i: number) => (i ? cuts[i - 1].b : top), end = (i: number) => cuts[i]?.a ?? bottom;
+  const tallest = Math.max(...Array.from({ length: cards }, (_, i) => end(i) - start(i)));
+  for (let i = cards - 1; i > 0; i--) cuts[i - 1].b = gaps.map(g => g[1]).find(b => b > start(i - 1) && b <= cuts[i - 1].b && end(i) - b <= tallest) ?? cuts[i - 1].b;
+  cuts[0].a = gaps.map(g => g[0]).filter(a => a >= cuts[0].a && a < end(1) && a - top <= tallest).pop() ?? cuts[0].a;
+  return cuts;
+}
+function cutInTwo({ top, bottom, gaps }: Analysis): Cut {
   const mid = Math.round((top + bottom) / 2), h = bottom - top;
-  let best: Cuts = { a: mid, b: mid }, low = Infinity;
+  let best: Cut = { a: mid, b: mid }, low = Infinity;
   const max = Math.max(...gaps.map(g => g[1] - g[0]));
   gaps.forEach((ga, i) => gaps.slice(0, i + 1).forEach(gb => {
     const a = ga[0], b = gb[1];
@@ -147,7 +170,10 @@ export function draw(it: Item, images: ImageBitmap[], canvas: HTMLCanvasElement,
   const [first] = it.shots;
   const inGap = (y: number) => first.gaps.find(g => y >= g[0] && y <= g[1]); // blank rows beside a cut are left out
   const ranges = isSplit(it)
-    ? [{ s: first, y0: first.top, y1: inGap(it.cuts.a)?.[0] ?? it.cuts.a }, { s: first, y0: inGap(it.cuts.b)?.[1] ?? it.cuts.b, y1: first.bottom }]
+    ? [...it.cuts, undefined].map((cut, i) => {
+      const from = it.cuts[i - 1]?.b ?? first.top, to = cut?.a ?? first.bottom;
+      return { s: first, y0: inGap(from)?.[1] ?? from, y1: inGap(to)?.[0] ?? to };
+    })
     : it.shots.map(s => ({ s, y0: s.top, y1: s.bottom }));
   const parts = ranges.map(({ s, y0, y1 }) => ({ s, y0, w: s.right - s.left, h: y1 - y0 }));
   const gaps = gap * (parts.length - 1);
@@ -203,11 +229,12 @@ export async function makeShot(canvas: HTMLCanvasElement, original?: Blob): Prom
 }
 export const loadItem = async (file: Blob, details?: Details) => newItem(await makeShot(await toCanvas(file)), details);
 /** Measures screenshots saved by an older version again. Cuts the user moved stay. */
-export async function remeasure(it: Item): Promise<Item> {
+export async function remeasure(saved: Item): Promise<Item> {
+  const it = Array.isArray(saved.cuts) ? saved : { ...saved, cuts: [saved.cuts as Cut] }; // before 1.4 there was always one cut
   if (it.shots.every(s => s.measure === MEASURE)) return it;
   const shots = await Promise.all(it.shots.map(async s => ({ ...s, ...analyzeCanvas(await toCanvas(s.blob)), measure: MEASURE })));
-  const old = suggestCuts(it.shots[0]), moved = old.a !== it.cuts.a || old.b !== it.cuts.b;
-  return { ...it, shots, cuts: moved ? it.cuts : suggestCuts(shots[0]) };
+  const cards = it.cuts.length + 1, moved = JSON.stringify(suggestCuts(it.shots[0], cards)) !== JSON.stringify(it.cuts);
+  return { ...it, shots, cuts: moved ? it.cuts : suggestCuts(shots[0], cards) };
 }
 export const loadImages = (shots: Shot[]) => Promise.all(shots.map(s => createImageBitmap(s.blob)));
 

@@ -201,7 +201,7 @@ export default function Page() {
   function applyEdit(shot: Shot) {
     if (!cur || editing === undefined) return;
     const list = cur.shots.map((s, i) => (i === editing ? shot : s));
-    patch({ shots: list, cuts: suggestCuts(list[0]) });
+    patch({ shots: list, cuts: suggestCuts(list[0], cur.cuts.length + 1) });
     setEditing(undefined);
   }
 
@@ -346,8 +346,18 @@ export default function Page() {
                 </TabsList>
               </Tabs>
               {cur.mode === 'auto' && (
-                <p className="text-sm text-muted-foreground">{isSplit(cur) ? 'Long screenshot, so it is split in two.' : 'Short enough for one card.'}</p>
+                <p className="text-sm text-muted-foreground">{isSplit(cur) ? `Long screenshot, so it is split into ${cur.cuts.length + 1} cards.` : 'Short enough for one card.'}</p>
               )}
+            </div>
+          )}
+          {isSplit(cur) && (
+            <div className="grid gap-2">
+              <h2 className="font-semibold">Number of cards</h2>
+              <Tabs value={String(cur.cuts.length + 1)} onValueChange={v => patch({ cuts: suggestCuts(cur.shots[0], Number(v)) })}>
+                <TabsList aria-label="Number of cards" className="w-full">
+                  {['2', '3', '4'].map(n => <TabsTrigger key={n} value={n} className="flex-1">{n}</TabsTrigger>)}
+                </TabsList>
+              </Tabs>
             </div>
           )}
           {(paired || next?.shots.length === 1) && (
