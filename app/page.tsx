@@ -8,7 +8,7 @@ import { Slider } from '@/components/glint/slider';
 import { Tabs, TabsList, TabsTrigger } from '@/components/glint/tabs';
 import { ColumnsIcon, CopyIcon, DownloadIcon, EditIcon, ScissorsIcon, SparklesIcon, UndoIcon, UploadIcon, X } from '@/icons/icon';
 import {
-  DEFAULTS, H, W, copyText, download, draw, fileName, folderOf, hasName, isSplit, loadImages, loadItem, newItem, prefixFor, suggestCuts, tabFromFile, uniqueNames,
+  DEFAULTS, H, W, copyText, download, draw, fileName, folderOf, hasName, isSplit, loadImages, loadItem, newItem, prefixFor, remeasure, suggestCuts, tabFromFile, uniqueNames,
   type Item, type Mode, type Shot, type Style,
 } from '@/lib/cards';
 import { loadLibrary, saveLibrary } from '@/lib/store';
@@ -92,7 +92,9 @@ export default function Page() {
   }
 
   useEffect(() => {
-    loadLibrary().then(list => {
+    loadLibrary().then(async saved => {
+      const list: Item[] = [];
+      for (const it of saved) list.push(await remeasure(it).catch(() => it)); // one at a time, full-size images are large
       setItems(now => [...list.filter(it => !now.some(n => n.id === it.id)), ...now]); // React runs this twice in development
       let last: string | undefined;
       try { last = localStorage.lastItem; } catch {}

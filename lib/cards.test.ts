@@ -37,3 +37,17 @@ test('images with the same name are numbered', () => {
   const it = { prefix: 'a-', tab: 'Colors' } as Item;
   assert.deepEqual(uniqueNames([it, it, it]), ['a-colors.webp', 'a-colors-2.webp', 'a-colors-3.webp']);
 });
+
+test('centers content despite a scrollbar, divider lines and uneven space', () => {
+  const width = 400, height = 800, data = new Uint8ClampedArray(width * height * 4).fill(255);
+  const box = (x0: number, x1: number, y0: number, y1: number, v: number) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.fill(v, (y * width + x) * 4, (y * width + x) * 4 + 3);
+  };
+  for (const y of [100, 300, 500]) box(30, 350, y, y + 60, 80);
+  box(0, 400, 230, 231, 200); // divider
+  const bounds = () => { const s = analyze({ data, width, height }); return [s.left, s.right, s.top, s.bottom, s.gaps.length]; };
+  assert.deepEqual(bounds(), [30, 350, 100, 560, 2]);
+  box(386, 400, 0, 800, 240); // scrollbar track
+  box(388, 398, 0, 300, 150); // scrollbar handle
+  assert.deepEqual(bounds(), [30, 350, 100, 560, 2]);
+});

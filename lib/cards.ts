@@ -9,7 +9,7 @@ export const DEFAULTS: Style = { radius: 58, margin: 130, gap: 130, pad: 60 };
 type Run = [start: number, end: number];
 export type Analysis = { left: number; right: number; top: number; bottom: number; gaps: Run[]; fill: string };
 // `original` is the screenshot before any editing. The two addresses are made again each time the app opens.
-export type Shot = Analysis & { blob: Blob; thumb: Blob; original?: Blob; width: number; height: number; url: string; thumbUrl: string };
+export type Shot = Analysis & { blob: Blob; thumb: Blob; original?: Blob; measure?: number; width: number; height: number; url: string; thumbUrl: string };
 export type Cuts = { a: number; b: number };
 export type Mode = 'auto' | 'one' | 'two';
 export type Item = {
@@ -21,43 +21,80 @@ export type Item = {
 };
 type Details = Partial<Pick<Item, 'prefix' | 'tab' | 'widget' | 'settings' | 'title' | 'description' | 'variant'>>;
 
+/** Raise this when `analyze` changes, so saved screenshots are measured again. */
+export const MEASURE = 2;
+
 /** Finds content bounds and the blank rows where a cut cannot clip anything. */
 export function analyze({ data, width: w, height: h }: Pick<ImageData, 'data' | 'width' | 'height'>): Analysis {
   const same = (i: number, j: number) =>
     Math.abs(data[i] - data[j]) < 11 && Math.abs(data[i + 1] - data[j + 1]) < 11 && Math.abs(data[i + 2] - data[j + 2]) < 11;
-  const flatCol = (x: number) => {
-    for (let y = 1; y < h; y++) if (!same((y * w + x) * 4, x * 4)) return false;
-    return true;
-  };
-  // Outer edge ignored so a panel border or scrollbar does not make every row look busy.
+  // Outer edge ignored so a panel border does not make every row look busy.
   const edge = Math.min(Math.max(4, Math.round(w * 0.015)), w >> 2);
+
+  /** Where the most common color of a column first appears. */
+  const common = (x: number) => {
+    const seen = new Map<number, { n: number; at: number }>();
+    let best = { n: 0, at: x * 4 };
+    for (let y = 0; y < h; y++) {
+      const at = (y * w + x) * 4, key = (data[at] << 16) | (data[at + 1] << 8) | data[at + 2];
+      const c = seen.get(key) ?? { n: 0, at };
+      c.n++;
+      seen.set(key, c);
+      if (c.n > best.n) best = c;
+    }
+    return best.at;
+  };
+  /** Width of a scrollbar or border line along one side, 0 when there is none. */
+  const strip = (right: boolean) => {
+    if (h < w / 2) return 0;
+    const bg = common(right ? edge : w - 1 - edge), limit = Math.max(3, Math.round(w * 0.05));
+    let start = -1, tall = 0;
+    for (let d = 0; d <= limit; d++) {
+      const x = right ? w - 1 - d : d;
+      let busy = 0, run = 0, longest = 0;
+      for (let y = 0; y < h; y++) {
+        if (same((y * w + x) * 4, bg)) run = 0;
+        else { busy++; longest = Math.max(longest, ++run); }
+      }
+      if (busy > h * 0.05) { // more than a few divider lines crossing it
+        if (start < 0) { if (d > edge) return 0; start = d; }
+        tall = Math.max(tall, longest);
+      } else if (start >= 0) return tall > h * 0.15 && tall > (d - start) * 3 ? d : 0;
+    }
+    return 0;
+  };
+  const sl = strip(false), sr = strip(true);
+  // Lines on both sides are a frame around the content, already even.
+  const x0 = sl && !sr ? sl : 0, x1 = sr && !sl ? w - sr : w;
+
   const flatRow = (y: number) => {
-    const ref = (y * w + edge) * 4;
-    for (let x = edge + 1; x < w - edge; x++) if (!same((y * w + x) * 4, ref)) return false;
+    const ref = (y * w + x0 + edge) * 4;
+    for (let x = x0 + edge + 1; x < x1 - edge; x++) if (!same((y * w + x) * 4, ref)) return false;
     return true;
   };
-
-  let left = 0, right = w;
-  while (left < w && flatCol(left)) left++;
-  if (left === w) left = 0;
-  else while (flatCol(right - 1)) right--;
-
-  const runs: Run[] = [];
+  const runs: Run[] = [], busyRows: number[] = [];
   for (let y = 0, start = -1; y <= h; y++) {
     const flat = y < h && flatRow(y);
+    if (y < h && !flat) busyRows.push(y);
     if (flat && start < 0) start = y;
     if (!flat && start >= 0) { runs.push([start, y]); start = -1; }
   }
   let top = 0, bottom = h;
-  if (runs.length && !(runs[0][0] === 0 && runs[0][1] === h)) {
-    if (runs[0][0] === 0) top = runs[0][1];
-    const last = runs[runs.length - 1];
-    if (last[1] === h) bottom = last[0];
-  }
+  if (busyRows.length) { top = busyRows[0]; bottom = busyRows[busyRows.length - 1] + 1; }
   const gaps = runs.filter(r => r[0] > top && r[1] < bottom && r[1] - r[0] > 2);
   const big = runs.reduce<Run>((m, r) => (r[1] - r[0] > m[1] - m[0] ? r : m), [0, 0]);
-  const p = (((big[0] + big[1]) >> 1) * w + (w >> 1)) * 4;
-  return { left, right, top, bottom, gaps, fill: big[1] ? `rgb(${data[p]},${data[p + 1]},${data[p + 2]})` : '#fff' };
+  const p = big[1] ? (((big[0] + big[1]) >> 1) * w + ((x0 + x1) >> 1)) * 4 : common(edge);
+
+  // Full-width divider lines are flat rows, so they do not hide uneven space at the sides.
+  const blankCol = (x: number) => busyRows.every(y => {
+    const at = (y * w + x) * 4, l = (y * w + x0 + edge) * 4;
+    return same(at, p) || (same(at, l) && same(l, (y * w + x1 - 1 - edge) * 4)); // second part: a colored band
+  });
+  let left = x0, right = x1;
+  while (left < x1 && blankCol(left)) left++;
+  if (left === x1) left = x0;
+  else while (blankCol(right - 1)) right--;
+  return { left, right, top, bottom, gaps, fill: `rgb(${data[p]},${data[p + 1]},${data[p + 2]})` };
 }
 
 /** Left card = top..a, right card = b..bottom. Rows between b and a repeat on both, to even the heights. */
@@ -108,8 +145,9 @@ export function draw(it: Item, images: ImageBitmap[], canvas: HTMLCanvasElement,
   c.drawImage(bg, 0, 0, W, H);
 
   const [first] = it.shots;
+  const inGap = (y: number) => first.gaps.find(g => y >= g[0] && y <= g[1]); // blank rows beside a cut are left out
   const ranges = isSplit(it)
-    ? [{ s: first, y0: first.top, y1: it.cuts.a }, { s: first, y0: it.cuts.b, y1: first.bottom }]
+    ? [{ s: first, y0: first.top, y1: inGap(it.cuts.a)?.[0] ?? it.cuts.a }, { s: first, y0: inGap(it.cuts.b)?.[1] ?? it.cuts.b, y1: first.bottom }]
     : it.shots.map(s => ({ s, y0: s.top, y1: s.bottom }));
   const parts = ranges.map(({ s, y0, y1 }) => ({ s, y0, w: s.right - s.left, h: y1 - y0 }));
   const gaps = gap * (parts.length - 1);
@@ -128,7 +166,7 @@ export function draw(it: Item, images: ImageBitmap[], canvas: HTMLCanvasElement,
     c.clip();
     c.fillStyle = p.s.fill;
     c.fillRect(x, y, cardW, cardH);
-    c.drawImage(images[it.shots.indexOf(p.s)], p.s.left, p.y0, p.w, p.h, x + pad, y + pad, p.w * k, p.h * k);
+    c.drawImage(images[it.shots.indexOf(p.s)], p.s.left, p.y0, p.w, p.h, x + pad, y + (cardH - p.h * k) / 2, p.w * k, p.h * k);
     c.restore();
     x += cardW + gap;
   });
@@ -161,9 +199,16 @@ export async function makeShot(canvas: HTMLCanvasElement, original?: Blob): Prom
   c.drawImage(canvas, 0, 0, small.width, small.height);
   const [blob, thumb] = await Promise.all([png(canvas), png(small)]);
   // ponytail: these addresses live until the app closes, revoke them if long sessions use too much memory
-  return { ...analyzeCanvas(canvas), blob, thumb, original, width: canvas.width, height: canvas.height, url: URL.createObjectURL(blob), thumbUrl: URL.createObjectURL(thumb) };
+  return { ...analyzeCanvas(canvas), measure: MEASURE, blob, thumb, original, width: canvas.width, height: canvas.height, url: URL.createObjectURL(blob), thumbUrl: URL.createObjectURL(thumb) };
 }
 export const loadItem = async (file: Blob, details?: Details) => newItem(await makeShot(await toCanvas(file)), details);
+/** Measures screenshots saved by an older version again. Cuts the user moved stay. */
+export async function remeasure(it: Item): Promise<Item> {
+  if (it.shots.every(s => s.measure === MEASURE)) return it;
+  const shots = await Promise.all(it.shots.map(async s => ({ ...s, ...analyzeCanvas(await toCanvas(s.blob)), measure: MEASURE })));
+  const old = suggestCuts(it.shots[0]), moved = old.a !== it.cuts.a || old.b !== it.cuts.b;
+  return { ...it, shots, cuts: moved ? it.cuts : suggestCuts(shots[0]) };
+}
 export const loadImages = (shots: Shot[]) => Promise.all(shots.map(s => createImageBitmap(s.blob)));
 
 /* ---------- editing ---------- */

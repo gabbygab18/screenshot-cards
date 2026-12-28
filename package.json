@@ -1,7 +1,7 @@
 {
   "name": "screenshot-cards",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.2",
   "description": "Turns SociableKIT widget settings into landing page images and copy.",
   "main": "electron/main.cjs",
   "type": "module",
