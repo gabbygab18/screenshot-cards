@@ -12,7 +12,7 @@ Copy is written inside the app. No AI account or API key is needed. To change th
 
 The Blogs tab drafts customer stories and how-to posts the same way. Sentences, widget names and website builder steps are in `lib/blog.ts`. SociableKIT's free plan limits are mentioned there, so update them if the plans change.
 
-A blog plan (.xlsx or .csv) can be uploaded there. It needs a `proposed_title`, `title` or `topic` column; `lib/plan.ts` lists the other columns it understands. The file is read on this computer only.
+A blog plan (.xlsx or .csv) can be uploaded there. It needs a `proposed_title`, `title` or `topic` column; `lib/plan.ts` lists the other columns it understands. Full drafts, tool prices and plan limits are in `lib/topics.ts`; topics it does not know get an outline. The file is read on this computer only.
 
 Screenshots stay in the app's library, on your computer only, until you remove them. Downloaded images go to your Downloads folder.
 

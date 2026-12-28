@@ -251,7 +251,7 @@ const inline = (t: string) => esc(t)
   .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g, '<a href="$2">$1</a>')
   .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
   .replace(/\[(Write: [^\]]+)\]/g, '<mark>[$1]</mark>');
-/** Headings, lists, bold, links and images. `picture` gives the HTML for a screenshot. */
+/** Headings, lists, tables, bold, links and images. `picture` gives the HTML for a screenshot. */
 export function toHtml(body: string, picture: (id: string, alt: string) => string) {
   return body.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean).map(b => {
     const img = b.match(/^!\[(.*)\]\(image:([\w-]+)\)$/);
@@ -259,6 +259,10 @@ export function toHtml(body: string, picture: (id: string, alt: string) => strin
     const h = b.match(/^(#{2,4}) (.+)$/);
     if (h) return `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`;
     const lines = b.split('\n');
+    if (lines.length > 2 && lines.every(x => /^\|.*\|$/.test(x)) && /^\|[\s|:-]+\|$/.test(lines[1])) {
+      const cells = (x: string, tag: string) => `<tr>${x.slice(1, -1).split('|').map(c => `<${tag}>${inline(c.trim())}</${tag}>`).join('')}</tr>`;
+      return `<table><thead>${cells(lines[0], 'th')}</thead><tbody>${lines.slice(2).map(x => cells(x, 'td')).join('')}</tbody></table>`;
+    }
     for (const [tag, re] of [['ul', /^[-*] /], ['ol', /^\d+\. /]] as const)
       if (lines.every(l => re.test(l))) return `<${tag}>${lines.map(l => `<li>${inline(l.replace(re, ''))}</li>`).join('')}</${tag}>`;
     return `<p>${lines.map(inline).join('<br>')}</p>`;

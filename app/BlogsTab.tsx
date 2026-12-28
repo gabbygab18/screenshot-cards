@@ -11,6 +11,7 @@ import {
 } from '@/lib/blog';
 import { download, folderOf, hasName, uniqueNames, type Item, type Style } from '@/lib/cards';
 import { isUpdate, keywordsOf, outline, readPlan, unwritten, type Topic } from '@/lib/plan';
+import { livePage, writeTopic } from '@/lib/topics';
 import { loadBlogs, loadPlan, saveBlogs, savePlan } from '@/lib/store';
 
 type Field = [key: keyof Fields, label: string, hint: string];
@@ -26,6 +27,8 @@ const STORY: Field[] = [
 ];
 const HOWTO: Field[] = [['widget', 'Widget', 'Google Reviews'], ['audience', 'Who is it for? (optional)', 'restaurant, dental clinic, hotel']];
 const KINDS: [Kind, string][] = [['story', 'Customer story'], ['howto', 'How-to']];
+
+const textOf = (t: Topic) => { const { title, meta, body } = writeTopic(t); return { title, meta, body }; };
 
 export default function BlogsTab({ items, style, bg, header }: { items: Item[]; style: Style; bg?: HTMLImageElement; header: ReactNode }) {
   const [blogs, setBlogs] = useState<Blog[]>([]);
@@ -80,12 +83,14 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
   function openTopic(t: Topic) {
     const draft = blogs.find(b => b.topic?.id === t.id);
     if (!draft) { add('topic', t); return; }
-    setBlogs(blogs.map(b => (b === draft ? { ...b, topic: t } : b))); // the sheet may have changed since
+    // The sheet may have changed since. An outline nobody edited, from an older version, becomes a full draft.
+    const untouched = draft.topic && draft.body === outline(draft.topic).body;
+    setBlogs(blogs.map(b => (b === draft ? { ...b, topic: t, ...(untouched && textOf(t)) } : b)));
     open(draft.id);
   }
 
   function add(kind: Kind, topic?: Topic) {
-    const b: Blog = { id: crypto.randomUUID(), kind, topic, fields: emptyFields, shots: [], variant: 0, ...(topic ? outline(topic) : { title: '', meta: '', body: '' }) };
+    const b: Blog = { id: crypto.randomUUID(), kind, topic, fields: emptyFields, shots: [], variant: 0, ...(topic ? textOf(topic) : { title: '', meta: '', body: '' }) };
     setBlogs([...blogs, b]);
     setCurId(b.id);
     setMsg('');
@@ -96,8 +101,8 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
   function write() {
     if (!cur) return;
     if (cur.topic) {
-      setUndo({ label: 'Outline started over.', blogs, id: cur.id });
-      patch({ ...outline(cur.topic), shots: [] });
+      setUndo({ label: 'Draft rewritten.', blogs, id: cur.id });
+      patch({ ...textOf(cur.topic), shots: [] });
       return;
     }
     const need = missing(cur.kind, cur.fields);
@@ -169,6 +174,7 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
     /\u2014/.test(cur.title + cur.meta + cur.body) && 'There is an em dash in this draft.',
     unwritten(cur.body) > 0 && `${unwritten(cur.body)} parts still to write. They are marked [Write: ...].`,
     !cur.meta.trim() && 'The meta description is empty. Aim for 125 to 160 characters.',
+    /checked in|\(checked/i.test(cur.body) && 'This draft has prices. Check them on each pricing page before publishing.',
     lost > 0 && `${lost} ${lost === 1 ? 'screenshot is' : 'screenshots are'} no longer in your library.`,
     !imagesIn(cur.body).length && 'No screenshots yet. Published posts have at least one.',
   ].filter(Boolean) as string[] : [];
@@ -232,7 +238,12 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
           <h2 className="font-semibold">{cur.topic ? (isUpdate(cur.topic) ? 'Update an existing page' : 'New blog from your plan') : cur.kind === 'story' ? 'Customer story' : 'How-to'}</h2>
           {cur.topic && (
             <dl className="grid gap-3 text-sm [&_dd]:wrap-anywhere [&_dd]:text-muted-foreground [&_dt]:font-medium">
-              {cur.topic.url && <div><dt>Page to update</dt><dd><a className="text-primary underline" href={cur.topic.url} target="_blank" rel="noreferrer">{cur.topic.url}</a></dd></div>}
+              {livePage(cur.topic) && (
+                <div>
+                  <dt>{isUpdate(cur.topic) ? 'Page to update' : 'Already published'}</dt>
+                  <dd><a className="text-primary underline" href={livePage(cur.topic)} target="_blank" rel="noreferrer">{livePage(cur.topic)}</a>{!isUpdate(cur.topic) && '. Use this draft to refresh that page, not as a second post.'}</dd>
+                </div>
+              )}
               {cur.topic.brief && <div><dt>Brief</dt><dd>{cur.topic.brief}</dd></div>}
               {cur.topic.note && <div><dt>Check first</dt><dd>{cur.topic.note}</dd></div>}
               {keywordsOf(cur.topic).length > 0 && <div><dt>Keywords</dt><dd>{keywordsOf(cur.topic).join(', ')}</dd></div>}
@@ -297,7 +308,7 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
               </div>
             ) : <p className="text-sm text-muted-foreground">Your library is empty. Add screenshots in the Screenshots tab first.</p>}
           </div>
-          <Button startIcon={<SparklesIcon />} onClick={write}>{cur.topic ? 'Start outline over' : cur.body ? 'Rewrite' : 'Write draft'}</Button>
+          <Button startIcon={<SparklesIcon />} onClick={write}>{cur.body ? 'Rewrite' : 'Write draft'}</Button>
         </section>
       )}
 
