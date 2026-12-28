@@ -18,6 +18,7 @@ const freePort = (port = 47831) => new Promise((resolve, reject) => {
 
 async function startServer() {
   const port = await freePort(), url = `http://127.0.0.1:${port}`;
+  if (port !== 47831) dialog.showMessageBoxSync({ type: 'warning', message: 'Your library may look empty', detail: 'Another program is using the connection this app needs. Your saved screenshots are safe. Restart the computer, then open the app again to see them.' });
   let log = '', dead = false;
   server = utilityProcess.fork(path.join(SERVER, 'server.js'), [], {
     cwd: SERVER, stdio: 'pipe',

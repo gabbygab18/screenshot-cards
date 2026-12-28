@@ -6,11 +6,16 @@ import { Button } from '@/components/glint/button';
 import { Input } from '@/components/glint/input';
 import { Slider } from '@/components/glint/slider';
 import { Tabs, TabsList, TabsTrigger } from '@/components/glint/tabs';
-import { ColumnsIcon, CopyIcon, DownloadIcon, ScissorsIcon, SparklesIcon, UploadIcon, X } from '@/icons/icon';
-import { DEFAULTS, H, W, copyText, download, draw, fileName, hasName, isSplit, loadItem, newItem, prefixFor, tabFromFile, type Item, type Mode, type Style } from '@/lib/cards';
+import { ColumnsIcon, CopyIcon, DownloadIcon, EditIcon, ScissorsIcon, SparklesIcon, UndoIcon, UploadIcon, X } from '@/icons/icon';
+import {
+  DEFAULTS, H, W, copyText, download, draw, fileName, folderOf, hasName, isSplit, loadImages, loadItem, newItem, prefixFor, suggestCuts, tabFromFile, uniqueNames,
+  type Item, type Mode, type Shot, type Style,
+} from '@/lib/cards';
+import { loadLibrary, saveLibrary } from '@/lib/store';
 import { writeCopy, type Setting } from '@/lib/writer';
 import CapturePanel from './CapturePanel';
 import CutEditor from './CutEditor';
+import ImageEditor from './ImageEditor';
 
 const MODES: [Mode, string][] = [['auto', 'Auto'], ['one', 'One'], ['two', 'Split']];
 const SLIDERS = [
@@ -22,20 +27,26 @@ const SLIDERS = [
 
 export default function Page() {
   const [items, setItems] = useState<Item[]>([]);
-  const [curId, setCurId] = useState<number>();
+  const [curId, setCurId] = useState<string>();
   const [style, setStyle] = useState<Style>(DEFAULTS);
   const [bg, setBg] = useState<HTMLImageElement>();
   const [msg, setMsg] = useState('');
   const [note, setNote] = useState('');
   const [over, setOver] = useState(false);
-  const prefix = useRef('linked-in-page-jobs-'); // file name start for the next pasted screenshot
+  const [loaded, setLoaded] = useState(false);
+  const [removed, setRemoved] = useState<{ it: Item; at: number }[]>([]); // the last thing removed, for Undo
+  const [editing, setEditing] = useState<number>(); // which shot of the current item is open in the editor
+  const [pics, setPics] = useState<{ shots: Shot[]; images: ImageBitmap[] }>();
+  const here = useRef({ widget: '', prefix: 'linked-in-page-jobs-' }); // folder and file name start for the next pasted screenshot
   const out = useRef<HTMLCanvasElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const tab = useRef<HTMLInputElement>(null);
 
-  const index = items.findIndex(it => it.id === curId);
-  const cur = items[index] as Item | undefined;
-  const next = items[index + 1] as Item | undefined;
+  const cur = items.find(it => it.id === curId);
+  const folders = [...new Set(items.map(folderOf))];
+  const folder = cur ? items.filter(it => folderOf(it) === folderOf(cur)) : []; // everything saved for this widget
+  const index = cur ? folder.indexOf(cur) : -1;
+  const next = folder[index + 1] as Item | undefined;
   const paired = cur?.shots.length === 2;
 
   const patch = (p: Partial<Item>) => setItems(list => list.map(it => (it.id === curId ? { ...it, ...p } : it)));
@@ -49,7 +60,7 @@ export default function Page() {
     for (const f of files) {
       if (!f.type.startsWith('image/')) { setMsg(`${f.name} is not an image, so it was skipped.`); continue; }
       try {
-        const it = await loadItem(f, { prefix: prefix.current, tab: tabFromFile(f.name) });
+        const it = await loadItem(f, { ...here.current, tab: tabFromFile(f.name) });
         setItems(list => [...list, it]);
         setCurId(it.id);
       } catch { setMsg(`${f.name} could not be opened.`); }
@@ -58,8 +69,7 @@ export default function Page() {
 
   async function addCapture({ image, ...d }: { image: string; settings: Setting[]; tab: string; widget: string }) {
     const blob = await (await fetch(image)).blob();
-    prefix.current = prefixFor(d.widget);
-    const it = await loadItem(blob, { ...d, ...writeCopy(d), variant: 1, prefix: prefix.current });
+    const it = await loadItem(blob, { ...d, ...writeCopy(d), variant: 1, prefix: prefixFor(d.widget) });
     setItems(list => [...list, it]);
     setCurId(it.id);
   }
@@ -75,11 +85,33 @@ export default function Page() {
 
   async function copyAll(list: Item[]) {
     try {
-      await navigator.clipboard.writeText(list.map(it => copyText(it, items.indexOf(it) + 1)).join('\n\n'));
+      await navigator.clipboard.writeText(list.map(it => copyText(it, folder.indexOf(it) + 1)).join('\n\n'));
       setNote('Copied');
       setTimeout(() => setNote(''), 2000);
     } catch { setMsg('The browser blocked copying. Select the text and copy it by hand.'); }
   }
+
+  useEffect(() => {
+    loadLibrary().then(list => {
+      setItems(now => [...list.filter(it => !now.some(n => n.id === it.id)), ...now]); // React runs this twice in development
+      let last: string | undefined;
+      try { last = localStorage.lastItem; } catch {}
+      setCurId(id => id ?? (list.find(it => it.id === last) ?? list[list.length - 1])?.id);
+      setLoaded(true);
+    }, () => setMsg('Your saved screenshots could not be opened. New ones will not be saved until you restart the app.'));
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const id = setTimeout(() => saveLibrary(items).catch(() => setMsg('Your latest changes could not be saved. This computer may be out of space.')), 300);
+    return () => clearTimeout(id);
+  }, [items, loaded]);
+
+  useEffect(() => {
+    if (!cur) return;
+    here.current = { widget: cur.widget, prefix: cur.prefix };
+    try { localStorage.lastItem = cur.id; } catch {}
+  }, [cur]);
 
   useEffect(() => {
     try { setStyle({ ...DEFAULTS, ...JSON.parse(localStorage.cardStyle ?? '{}') }); } catch {}
@@ -88,13 +120,15 @@ export default function Page() {
     img.onerror = () => setMsg('The blue background (public/bg.png) could not be loaded.');
     img.src = '/bg.png';
 
+    const inDialog = () => !!document.querySelector('dialog[open]');
     const paste = (e: ClipboardEvent) => {
+      if (inDialog()) return;
       const f = [...(e.clipboardData?.files ?? [])];
       if (f.length) { e.preventDefault(); addFiles(f); }
     };
     const dragover = (e: DragEvent) => { e.preventDefault(); setOver(true); };
     const dragleave = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
-    const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); addFiles([...(e.dataTransfer?.files ?? [])]); };
+    const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); if (!inDialog()) addFiles([...(e.dataTransfer?.files ?? [])]); };
     addEventListener('paste', paste);
     addEventListener('dragover', dragover);
     addEventListener('dragleave', dragleave);
@@ -107,13 +141,23 @@ export default function Page() {
     };
   }, []);
 
+  // Only the open item is kept decoded: full size screenshots are large.
+  const shots = cur?.shots;
   useEffect(() => {
-    if (!cur || !bg) return;
-    const id = requestAnimationFrame(() => draw(cur, out.current!, bg, style));
-    return () => cancelAnimationFrame(id);
-  }, [cur, bg, style]);
+    if (!shots) return;
+    let gone = false;
+    loadImages(shots).then(images => (gone ? images.forEach(i => i.close()) : setPics({ shots, images })), () => { if (!gone) setMsg('This screenshot could not be opened.'); });
+    return () => { gone = true; };
+  }, [shots]);
+  useEffect(() => () => pics?.images.forEach(i => i.close()), [pics]);
 
-    async function save(it: Item) {
+  useEffect(() => {
+    if (!cur || !bg || pics?.shots !== cur.shots) return;
+    const id = requestAnimationFrame(() => draw(cur, pics.images, out.current!, bg, style));
+    return () => cancelAnimationFrame(id);
+  }, [cur, pics, bg, style]);
+
+    async function save(it: Item, name?: string) {
     if (!bg) return false;
     if (!hasName(it)) {
       setCurId(it.id);
@@ -121,44 +165,70 @@ export default function Page() {
       tab.current?.focus();
       return false;
     }
-    const ok = await download(it, bg, style);
+    const ok = await download(it, bg, style, name);
     setMsg(ok ? '' : 'This browser cannot save WebP. Open this page in Chrome or Edge.');
     return ok;
   }
 
   async function saveAll() {
-    const blank = items.find(it => !hasName(it));
+    const blank = folder.find(it => !hasName(it));
     if (blank) { save(blank); return; }
-    const names = items.map(it => fileName(it));
-    const dup = names.find((n, i) => names.indexOf(n) !== i);
-    if (dup) { setMsg(`Two images are both named ${dup}. Rename one first.`); return; }
-    for (const it of items) {
-      if (!(await save(it))) return;
+    const names = uniqueNames(folder);
+    for (const [i, it] of folder.entries()) {
+      if (!(await save(it, names[i]))) return;
       await new Promise(r => setTimeout(r, 300)); // browsers drop downloads fired back to back
     }
   }
 
-  function remove(it: Item) {
-    const i = items.indexOf(it);
-    setItems(items.filter(x => x !== it));
-    if (it === cur) setCurId((items[i + 1] ?? items[i - 1])?.id);
+  function remove(list: Item[]) {
+    setRemoved(items.flatMap((it, at) => (list.includes(it) ? [{ it, at }] : [])));
+    const left = items.filter(it => !list.includes(it));
+    setItems(left);
+    if (cur && list.includes(cur)) setCurId((folder.slice(index + 1).find(it => left.includes(it)) ?? folder.slice(0, index).reverse().find(it => left.includes(it)) ?? left[left.length - 1])?.id);
+  }
+  function undoRemove() {
+    const list = [...items];
+    for (const { it, at } of removed) list.splice(at, 0, it);
+    setItems(list);
+    setCurId(removed[0].it.id);
+    setRemoved([]);
+  }
+
+  function applyEdit(shot: Shot) {
+    if (!cur || editing === undefined) return;
+    const list = cur.shots.map((s, i) => (i === editing ? shot : s));
+    patch({ shots: list, cuts: suggestCuts(list[0]) });
+    setEditing(undefined);
   }
 
   function togglePair() {
     if (!cur) return;
-    const list = [...items];
-    if (paired) list.splice(index, 1, { ...cur, shots: [cur.shots[0]] }, newItem(cur.shots[1], { prefix: cur.prefix }));
-    else if (next) list.splice(index, 2, { ...cur, shots: [cur.shots[0], next.shots[0]] });
+    const list = [...items], at = items.indexOf(cur);
+    if (paired) list.splice(at, 1, { ...cur, shots: [cur.shots[0]] }, newItem(cur.shots[1], { prefix: cur.prefix, widget: cur.widget }));
+    else if (next) { list[at] = { ...cur, shots: [cur.shots[0], next.shots[0]] }; list.splice(items.indexOf(next), 1); }
     setItems(list);
   }
 
-  const written = items.filter(it => it.title);
+  const written = folder.filter(it => it.title);
 
   return (
     <div className="grid min-h-screen lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)_330px]">
       <aside className="border-b bg-card p-5 lg:overflow-y-auto lg:border-r lg:border-b-0">
         <h1 className="mb-6 text-lg font-bold">Screenshot cards</h1>
         <CapturePanel onCapture={addCapture} onError={setMsg} />
+        {folders.length > 0 && (
+          <nav className="mt-8 grid gap-1" aria-label="Library">
+            <h2 className="mb-1 font-semibold">Library</h2>
+            {folders.map(f => (
+              <button key={f} aria-current={!!cur && folderOf(cur) === f} onClick={() => setCurId(items.find(it => folderOf(it) === f)?.id)}
+                className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted aria-[current=true]:bg-secondary aria-[current=true]:font-medium">
+                <span className="truncate">{f}</span>
+                <span className="text-muted-foreground">{items.filter(it => folderOf(it) === f).length}</span>
+              </button>
+            ))}
+            <p className="mt-1 text-sm text-muted-foreground">Saved on this computer.</p>
+          </nav>
+        )}
         <div className="mt-8 grid gap-3">
           <h2 className="font-semibold">Or use your own</h2>
           <Button variant="outline" startIcon={<UploadIcon />} onClick={() => file.current?.click()}>Add screenshots</Button>
@@ -170,6 +240,13 @@ export default function Page() {
 
       <main className={`${cur ? "" : "lg:col-span-2"} flex min-w-0 flex-col gap-4 p-5 lg:overflow-y-auto ${over ? 'ring-4 ring-primary ring-inset' : ''}`}>
         <p role="status" className="text-sm font-medium text-destructive empty:hidden">{msg}</p>
+        {removed.length > 0 && (
+          <div role="status" className="flex items-center gap-2 rounded-lg border bg-card py-1.5 pr-1.5 pl-3 text-sm">
+            <span className="mr-auto">Removed {removed.length === 1 ? removed[0].it.tab || 'screenshot' : `${removed.length} screenshots`}.</span>
+            <Button size="sm" variant="secondary" startIcon={<UndoIcon />} onClick={undoRemove}>Undo</Button>
+            <Button size="sm" variant="ghost" onClick={() => setRemoved([])}>Dismiss</Button>
+          </div>
+        )}
         {cur ? (
           <canvas ref={out} className="block h-auto w-full rounded-md" width={W} height={H} role="img" aria-label="Finished image preview" />
         ) : (
@@ -179,27 +256,28 @@ export default function Page() {
           </div>
         )}
 
-        {items.length > 0 && (
+        {folder.length > 0 && (
           <>
             <div className="flex flex-wrap gap-3">
-              {items.map((it, i) => (
+              {folder.map((it, i) => (
                 <div className="relative" key={it.id}>
                   <button aria-pressed={it === cur} onClick={() => setCurId(it.id)}
                     className="w-28 rounded-lg border bg-card p-1.5 text-sm hover:border-primary aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary">
-                    <img src={it.shots[0].url} alt="" className="h-16 w-full object-contain" />
+                    <img src={it.shots[0].thumbUrl} alt="" className="h-16 w-full object-contain" />
                     <span className="block truncate">{i + 1}. {it.tab || 'No name'}</span>
                   </button>
-                  <button aria-label={`Remove ${it.tab || 'screenshot'}`} onClick={() => remove(it)}
+                  <button aria-label={`Remove ${it.tab || 'screenshot'}`} onClick={() => remove([it])}
                     className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full border bg-card text-xs hover:text-destructive"><X size={12} /></button>
                 </div>
               ))}
             </div>
-            {items.length > 1 && (
+            {folder.length > 1 && (
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" disabled={!bg} startIcon={<DownloadIcon />} onClick={saveAll}>Download all</Button>
-                <Button variant="outline" startIcon={<SparklesIcon />} onClick={() => write(items.filter(it => !it.title))}
-                  disabled={written.length === items.length}>Write missing copy</Button>
+                <Button variant="outline" startIcon={<SparklesIcon />} onClick={() => write(folder.filter(it => !it.title))}
+                  disabled={written.length === folder.length}>Write missing copy</Button>
                 <Button variant="outline" disabled={!written.length} startIcon={<CopyIcon />} onClick={() => copyAll(written)}>Copy all text</Button>
+                <Button variant="ghost" className="ml-auto text-destructive" startIcon={<X />} onClick={() => remove(folder)}>Remove all {folder.length}</Button>
               </div>
             )}
           </>
@@ -231,6 +309,18 @@ export default function Page() {
               onChange={e => patch({ tab: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(cur); }} />
             <p className="text-sm wrap-anywhere text-muted-foreground">{fileName(cur)}</p>
             <Button disabled={!bg} startIcon={<DownloadIcon />} onClick={() => save(cur)}>Download WebP</Button>
+            {cur.shots.map((s, i) => (
+              <Button key={s.url} variant="outline" startIcon={<EditIcon />} onClick={() => setEditing(i)}>
+                {paired ? `Edit ${i ? 'right' : 'left'} screenshot` : 'Edit screenshot'}
+              </Button>
+            ))}
+          </div>
+          <div className="grid gap-2">
+            <label htmlFor="folder" className="font-semibold">Library folder</label>
+            <Input id="folder" key={cur.id + cur.widget} list="folders" autoComplete="off" placeholder="My screenshots" defaultValue={cur.widget}
+              onBlur={e => { const widget = e.target.value.trim(); if (widget !== cur.widget) patch({ widget: widget === 'My screenshots' ? '' : widget }); }}
+              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+            <datalist id="folders">{folders.map(f => <option key={f} value={f} />)}</datalist>
           </div>
 
           {!paired && (
@@ -260,7 +350,7 @@ export default function Page() {
                 <div className="grid gap-5">
                   <div className="grid gap-2">
                     <label htmlFor="prefix">File name start</label>
-                    <Input id="prefix" autoComplete="off" value={cur.prefix} onChange={e => { prefix.current = e.target.value; patch({ prefix: e.target.value }); }} />
+                    <Input id="prefix" autoComplete="off" value={cur.prefix} onChange={e => patch({ prefix: e.target.value })} />
                   </div>
                   {SLIDERS.map(([key, label, min, max]) => (
                     <div className="grid gap-3" key={key}>
@@ -274,6 +364,9 @@ export default function Page() {
             </AccordionItem>
           </Accordion>
         </aside>
+      )}
+      {cur && editing !== undefined && cur.shots[editing] && (
+        <ImageEditor shot={cur.shots[editing]} name={cur.tab || 'screenshot'} onApply={applyEdit} onClose={() => setEditing(undefined)} />
       )}
     </div>
   );

@@ -31,3 +31,10 @@ test('rewriting gives a different version', () => {
   const input = { widget: 'LinkedIn Page Jobs', tab: 'Buttons', settings: [] };
   assert.notEqual(writeCopy(input, 0).title, writeCopy(input, 1).title);
 });
+
+test('templates mention FREE and PRO only when the widget has both', () => {
+  const copy = (...labels: string[]) => writeCopy({ widget: 'LinkedIn Page Jobs', tab: 'Templates', settings: labels.map(label => ({ label, toggle: false })) }).description;
+  assert.match(copy('Grid Default', 'Masonry PRO'), /^Choose from various FREE and PRO templates/);
+  assert.doesNotMatch(copy('Grid Default', 'Masonry PRO'), /Grid|Masonry/);
+  assert.match(copy('Grid', 'Masonry'), /^Choose from various templates/);
+});

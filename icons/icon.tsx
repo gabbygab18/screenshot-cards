@@ -17,3 +17,8 @@ export { StopIcon } from './StopIcon';
 export { UndoIcon } from './UndoIcon';
 export { UploadIcon } from './UploadIcon';
 export { WindowIcon } from './WindowIcon';
+export { CropIcon } from './CropIcon';
+export { EditIcon } from './EditIcon';
+export { EraserIcon } from './EraserIcon';
+export { ImageRefreshIcon } from './ImageRefreshIcon';
+export { RowsIcon } from './RowsIcon';

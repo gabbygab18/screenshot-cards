@@ -3,7 +3,8 @@ export type Setting = { label: string; toggle: boolean };
 export type Copy = { title: string; description: string };
 
 /**
- * {items}/{item} = what the widget shows. {all} = every setting, {on} = things you can show or hide, {rest} = the others.
+ * {items}/{item} = what the widget shows. {all} = every setting, {on} = things you can show or hide, {rest} = the others,
+ * {tier} = FREE and PRO when a widget has both kinds of template.
  * `lead` is used when its placeholders can be filled, otherwise `plain`.
  */
 type Pattern = { match: RegExp; titles: string[]; lead?: string[]; plain: string; ends: string[] };
@@ -19,8 +20,8 @@ const PATTERNS: Pattern[] = [
     plain: 'Name your widget and choose the source it shows. The essentials sit together in one clear place.',
     ends: ['Spend less time setting up and more time making it yours.', 'You go from first click to {items} on your website without the guesswork.'] },
   { match: /^templates?$/, titles: ['Looks finished from the start.', 'Pick a look. Make it yours.', 'Great design, already done.', 'Your {items}. Many polished looks.'],
-    lead: ['Start with a ready made design such as {all}.'], plain: 'Start from a ready made design or apply a color theme to the whole widget.',
-    ends: ['Choose the one that fits your brand, then shape every detail until it feels like your own.', 'You skip the blank page and go straight to a widget worth showing off.', 'One choice gives your {items} a polished look, with plenty of room to make it yours.'] },
+    plain: 'Choose from various {tier}templates designed to turn your {items} into one polished experience.',
+    ends: ['Pick the one that fits your brand, then shape every detail until it feels like your own.', 'You skip the blank page and go straight to a widget worth showing off.', 'One click sets the look, with plenty of room to make the design your own.'] },
   { match: /^your /, titles: ['Add what your sources cannot.', 'Your story, in your own words.', 'More to show? Add it.'],
     plain: 'Add {items} by hand and show them alongside the ones from your connected sources.',
     ends: ['When something matters to your audience, it never has to wait for another platform.', 'Your widget stays complete, current, and entirely in your hands.', 'Announcements, highlights, and one of a kind moments finally have a place.'] },
@@ -132,7 +133,7 @@ export function writeCopy({ widget, tab, settings }: { widget: string; tab: stri
   const p = PATTERNS.find(x => x.match.test(name)) ?? OTHER;
   const noun = nounFor(widget);
   const pick = (test: (s: Setting) => boolean, max: number) => {
-    const words = settings.filter(test).map(s => (/^templates?$/.test(name) ? s.label.trim() : phrase(s.label, noun.items))).filter(Boolean);
+    const words = settings.filter(test).map(s => phrase(s.label, noun.items)).filter(Boolean);
     return [...new Map(words.map(w => [w.toLowerCase(), w])).values()].slice(0, max);
   };
   const both = p.lead === SHOW;
@@ -140,7 +141,10 @@ export function writeCopy({ widget, tab, settings }: { widget: string; tab: stri
   const lead = p.lead?.find(l => [...l.matchAll(/\{(all|on|rest)\}/g)].every(m => lists[m[1]].length > 1)) ?? p.plain;
   // Start from a different version per widget, so two landing pages do not read the same.
   const seed = [...widget].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) + variant;
+  // SociableKIT tags paid templates PRO and leaves free ones untagged. Say so only when this widget has both.
+  const pro = settings.filter(s => /\bPRO\b/.test(s.label)).length, tier = pro && pro < settings.length ? 'FREE and PRO ' : '';
   const fill = (t: string) => t
+    .replace('{tier}', tier)
     .replace(/\{(all|on|rest)\}/g, (_, k: string) => join(lists[k]))
     .replace(/\{items?\}/g, m => (m === '{items}' ? noun.items : noun.item));
   return { title: fill(p.titles[seed % p.titles.length]), description: `${fill(lead)} ${fill(p.ends[seed % p.ends.length])}` };

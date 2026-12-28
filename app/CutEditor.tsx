@@ -11,7 +11,7 @@ const LINES = [
 
 export default function CutEditor({ shot, cuts, onChange }: Props) {
   const img = useRef<HTMLImageElement>(null);
-  const { a, b } = cuts, pc = (v: number) => `${(v / shot.canvas.height) * 100}%`;
+  const { a, b } = cuts, pc = (v: number) => `${(v / shot.height) * 100}%`;
   const lost = b > a && !shot.gaps.some(g => g[0] <= a && g[1] >= b);
 
   const set = (key: keyof Cuts, v: number) => {
@@ -20,7 +20,7 @@ export default function CutEditor({ shot, cuts, onChange }: Props) {
   };
   const drag = (e: PointerEvent, key: keyof Cuts, edge: 0 | 1) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-    const r = img.current!.getBoundingClientRect(), k = shot.canvas.height / r.height;
+    const r = img.current!.getBoundingClientRect(), k = shot.height / r.height;
     const y = (e.clientY - r.top) * k;
     const near = shot.gaps.map(g => g[edge]).sort((m, n) => Math.abs(m - y) - Math.abs(n - y))[0];
     set(key, near !== undefined && Math.abs(near - y) < 10 * k ? near : y);

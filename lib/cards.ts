@@ -8,11 +8,12 @@ export const DEFAULTS: Style = { radius: 58, margin: 130, gap: 130, pad: 60 };
 
 type Run = [start: number, end: number];
 export type Analysis = { left: number; right: number; top: number; bottom: number; gaps: Run[]; fill: string };
-export type Shot = Analysis & { canvas: HTMLCanvasElement; url: string };
+// `original` is the screenshot before any editing. The two addresses are made again each time the app opens.
+export type Shot = Analysis & { blob: Blob; thumb: Blob; original?: Blob; width: number; height: number; url: string; thumbUrl: string };
 export type Cuts = { a: number; b: number };
 export type Mode = 'auto' | 'one' | 'two';
 export type Item = {
-  id: number; shots: Shot[]; mode: Mode; cuts: Cuts;
+  id: string; shots: Shot[]; mode: Mode; cuts: Cuts;
   prefix: string; tab: string; widget: string;
   settings: Setting[]; // read from the panel, used to write the copy
   variant: number; // which version of the copy comes next
@@ -85,9 +86,22 @@ export const prefixFor = (widget: string) => {
   const s = slug(widget.replace(/linkedin/gi, 'linked in').replace(/\bwidget\b/gi, ''));
   return s && s + '-';
 };
+/** File names for a set of images, numbered when two would be the same. */
+export function uniqueNames(items: Item[]) {
+  const used = new Set<string>();
+  return items.map(it => {
+    const full = fileName(it);
+    let name = full;
+    for (let n = 2; used.has(name); n++) name = full.replace(/\.webp$/, `-${n}.webp`);
+    used.add(name);
+    return name;
+  });
+}
+export const folderOf = (it: Item) => it.widget || 'My screenshots';
 export const copyText = (it: Item, n: number) => `${n}. ${it.tab}\n${it.title}\n${it.description}`;
 
-export function draw(it: Item, canvas: HTMLCanvasElement, bg: CanvasImageSource, { radius, margin, gap, pad }: Style) {
+/** `images` are the decoded shots of this item, in the same order. */
+export function draw(it: Item, images: ImageBitmap[], canvas: HTMLCanvasElement, bg: CanvasImageSource, { radius, margin, gap, pad }: Style) {
   const c = canvas.getContext('2d')!;
   c.imageSmoothingEnabled = true;
   c.imageSmoothingQuality = 'high';
@@ -114,27 +128,78 @@ export function draw(it: Item, canvas: HTMLCanvasElement, bg: CanvasImageSource,
     c.clip();
     c.fillStyle = p.s.fill;
     c.fillRect(x, y, cardW, cardH);
-    c.drawImage(p.s.canvas, p.s.left, p.y0, p.w, p.h, x + pad, y + pad, p.w * k, p.h * k);
+    c.drawImage(images[it.shots.indexOf(p.s)], p.s.left, p.y0, p.w, p.h, x + pad, y + pad, p.w * k, p.h * k);
     c.restore();
     x += cardW + gap;
   });
 }
 
-let nextId = 1;
 export const newItem = (shot: Shot, d: Details = {}): Item => ({
-  id: nextId++, shots: [shot], mode: 'auto', cuts: suggestCuts(shot),
+  id: crypto.randomUUID(), shots: [shot], mode: 'auto', cuts: suggestCuts(shot),
   prefix: '', tab: '', widget: '', settings: [], variant: 0, title: '', description: '', ...d,
 });
 
-export async function loadItem(file: Blob, details?: Details): Promise<Item> {
-  const bmp = await createImageBitmap(file);
-  const canvas = Object.assign(document.createElement('canvas'), { width: bmp.width, height: bmp.height });
+/* ---------- images ---------- */
+const blank = (width: number, height: number) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) });
+const png = (c: HTMLCanvasElement) => new Promise<Blob>((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error('Could not save the image.'))), 'image/png'));
+
+export async function toCanvas(file: Blob) {
+  const bmp = await createImageBitmap(file), canvas = blank(bmp.width, bmp.height);
   const c = canvas.getContext('2d', { willReadFrequently: true })!;
   c.fillStyle = '#fff';
   c.fillRect(0, 0, bmp.width, bmp.height);
   c.drawImage(bmp, 0, 0);
-  return newItem({ canvas, url: canvas.toDataURL(), ...analyze(c.getImageData(0, 0, bmp.width, bmp.height)) }, details);
+  bmp.close();
+  return canvas;
 }
+export const analyzeCanvas = (c: HTMLCanvasElement) => analyze(c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height));
+
+export async function makeShot(canvas: HTMLCanvasElement, original?: Blob): Promise<Shot> {
+  const k = Math.min(1, 300 / canvas.width), small = blank(canvas.width * k, canvas.height * k);
+  const c = small.getContext('2d')!;
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(canvas, 0, 0, small.width, small.height);
+  const [blob, thumb] = await Promise.all([png(canvas), png(small)]);
+  // ponytail: these addresses live until the app closes, revoke them if long sessions use too much memory
+  return { ...analyzeCanvas(canvas), blob, thumb, original, width: canvas.width, height: canvas.height, url: URL.createObjectURL(blob), thumbUrl: URL.createObjectURL(thumb) };
+}
+export const loadItem = async (file: Blob, details?: Details) => newItem(await makeShot(await toCanvas(file)), details);
+export const loadImages = (shots: Shot[]) => Promise.all(shots.map(s => createImageBitmap(s.blob)));
+
+/* ---------- editing ---------- */
+export type Rect = { x: number; y: number; w: number; h: number };
+
+/** Grows a selection to whole rows, cutting only in blank gaps, so no text or box is left in half. Rows barely touched stay. */
+export function snapRows(y0: number, y1: number, gaps: Run[], height: number): [number, number] {
+  const stops = [0, ...gaps.map(g => Math.round((g[0] + g[1]) / 2)), height];
+  const row = (y: number) => {
+    const i = Math.max(1, stops.findIndex(s => s > y)), k = y >= height ? stops.length - 1 : i;
+    return { top: stops[k - 1], bottom: stops[k], part: (y - stops[k - 1]) / (stops[k] - stops[k - 1]) };
+  };
+  const first = row(y0), last = row(y1);
+  const a = first.part > 0.75 ? first.bottom : first.top, b = last.part < 0.25 ? last.top : last.bottom;
+  if (b > a) return [a, b];
+  const only = row((y0 + y1) / 2); // a small selection inside one row takes that row
+  return [only.top, only.bottom];
+}
+const paint = (w: number, h: number, fn: (c: CanvasRenderingContext2D) => void) => {
+  const out = blank(w, h);
+  fn(out.getContext('2d', { willReadFrequently: true })!);
+  return out;
+};
+export const cropTo = (src: HTMLCanvasElement, r: Rect) => paint(r.w, r.h, c => c.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h));
+export const removeRows = (src: HTMLCanvasElement, y0: number, y1: number) => paint(src.width, src.height - (y1 - y0), c => {
+  if (y0 > 0) c.drawImage(src, 0, 0, src.width, y0, 0, 0, src.width, y0);
+  if (y1 < src.height) c.drawImage(src, 0, y1, src.width, src.height - y1, 0, y0, src.width, src.height - y1);
+});
+/** Hides an area with the color found at its corner, so it blends into the background. */
+export const coverArea = (src: HTMLCanvasElement, r: Rect) => paint(src.width, src.height, c => {
+  c.drawImage(src, 0, 0);
+  const [red, green, blue] = c.getImageData(Math.min(r.x, src.width - 1), Math.min(r.y, src.height - 1), 1, 1).data;
+  c.fillStyle = `rgb(${red},${green},${blue})`;
+  c.fillRect(r.x, r.y, r.w, r.h);
+});
+
 /** Tab name from a dropped file, unless it is a generic screenshot name. */
 export const tabFromFile = (name: string) => {
   const base = name.replace(/\.\w+$/, '');
@@ -142,12 +207,14 @@ export const tabFromFile = (name: string) => {
 };
 
 /** Returns false when the browser cannot encode WebP. */
-export async function download(it: Item, bg: CanvasImageSource, style: Style) {
+export async function download(it: Item, bg: CanvasImageSource, style: Style, name = fileName(it)) {
   const canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
-  draw(it, canvas, bg, style);
+  const images = await loadImages(it.shots);
+  draw(it, images, canvas, bg, style);
+  images.forEach(i => i.close());
   const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/webp', 0.95));
   if (blob?.type !== 'image/webp') return false;
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: fileName(it) });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
   return true;
