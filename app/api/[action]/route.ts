@@ -1,5 +1,4 @@
 import { capture, open, status } from '@/lib/browser';
-import { write } from '@/lib/writer';
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
 
@@ -13,13 +12,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
     if (action === 'status') return Response.json(await status());
     if (action === 'open') return Response.json((await open()) ?? {});
     if (action === 'capture') return Response.json(await capture(str(body.tab, 100)));
-    if (action === 'copy') {
-      const image = str(body.image, 8_000_000);
-      return Response.json(await write({
-        widget: str(body.widget, 200), tab: str(body.tab, 100), text: str(body.text, 4000),
-        image: image.startsWith('data:image/png;base64,') ? image : undefined,
-      }));
-    }
     return Response.json({ error: 'Unknown action.' }, { status: 404 });
   } catch (e) {
     const err = e as Error;

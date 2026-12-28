@@ -5,10 +5,10 @@ Captures the settings tabs of a SociableKIT widget, places them on the blue back
 ## Install (Windows)
 
 1. Install [Google Chrome](https://www.google.com/chrome/).
-2. Run `Screenshot-Cards-Setup-1.0.0.exe`. It is not signed, so Windows may warn you: choose **More info**, then **Run anyway**.
+2. Run `Screenshot-Cards-Setup-1.1.0.exe`. It is not signed, so Windows may warn you: choose **More info**, then **Run anyway**.
 3. Open **Screenshot Cards** and click **Open SociableKIT**. Sign in with your own account in the Chrome window that opens.
 
-To use **Write copy**, also install [Claude Code](https://claude.com/claude-code) and sign in. Everything else works without it.
+Copy is written inside the app. No AI account or API key is needed. To change the wording, edit the patterns in `lib/writer.ts`.
 
 Images are saved to your Downloads folder.
 
@@ -19,6 +19,6 @@ Images are saved to your Downloads folder.
 | `npm run dev` | Run in the browser at http://127.0.0.1:3000 |
 | `npm run app` | Run as a desktop app |
 | `npm run dist` | Build the installer into `release/` |
-| `npm test` | Test the splitting logic |
+| `npm test` | Test the splitting and copy writing |
 
 To send out an update, raise `version` in `package.json` and run `npm run dist` again. Installing it replaces the old version.

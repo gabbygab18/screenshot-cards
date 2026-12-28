@@ -1,3 +1,5 @@
+import type { Setting } from './writer';
+
 export const W = 3750, H = 1963;
 const TOO_LONG = 1.8; // height / width above which Auto splits
 
@@ -12,10 +14,11 @@ export type Mode = 'auto' | 'one' | 'two';
 export type Item = {
   id: number; shots: Shot[]; mode: Mode; cuts: Cuts;
   prefix: string; tab: string; widget: string;
-  text: string; // settings read from the panel, used to write the copy
+  settings: Setting[]; // read from the panel, used to write the copy
+  variant: number; // which version of the copy comes next
   title: string; description: string;
 };
-type Details = Partial<Pick<Item, 'prefix' | 'tab' | 'widget' | 'text'>>;
+type Details = Partial<Pick<Item, 'prefix' | 'tab' | 'widget' | 'settings' | 'title' | 'description' | 'variant'>>;
 
 /** Finds content bounds and the blank rows where a cut cannot clip anything. */
 export function analyze({ data, width: w, height: h }: Pick<ImageData, 'data' | 'width' | 'height'>): Analysis {
@@ -120,7 +123,7 @@ export function draw(it: Item, canvas: HTMLCanvasElement, bg: CanvasImageSource,
 let nextId = 1;
 export const newItem = (shot: Shot, d: Details = {}): Item => ({
   id: nextId++, shots: [shot], mode: 'auto', cuts: suggestCuts(shot),
-  prefix: '', tab: '', widget: '', text: '', title: '', description: '', ...d,
+  prefix: '', tab: '', widget: '', settings: [], variant: 0, title: '', description: '', ...d,
 });
 
 export async function loadItem(file: Blob, details?: Details): Promise<Item> {

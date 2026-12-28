@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import * as cursor from './cursor.js';
+import type { Setting } from './writer';
 
 const PORT = 9223; // showit-ai uses 9222
 const START = process.env.SOCIABLEKIT_URL ?? 'https://v2.sociablekit.com/widgets';
@@ -21,6 +22,7 @@ const SEL = {
   panel: '.cz-panel-scroll',
   preview: '.cz-canvas .preview-frame',
   widget: '.cz-name',
+  setting: '.toggle-label, .field-label, .template-name',
 };
 export const PREVIEW = 'Widget preview';
 
@@ -66,7 +68,7 @@ export async function status(): Promise<Status> {
   return { state: 'ready', widget, tabs: [...tabs, PREVIEW] };
 }
 
-export async function capture(tab: string): Promise<{ image: string; text: string }> {
+export async function capture(tab: string): Promise<{ image: string; settings: Setting[] }> {
   const page = (await running()) ? await customizer() : undefined;
   if (!page) throw new Error('Open a widget in the SociableKIT customizer first.');
   const isPreview = tab === PREVIEW;
@@ -105,8 +107,10 @@ export async function capture(tab: string): Promise<{ image: string; text: strin
     const box = await target.boundingBox();
     if (!box) throw new Error('The panel is hidden. Make the Chrome window wider and try again.');
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...box, scale: 1 } });
-    const text = isPreview ? '' : (await target.innerText()).slice(0, 4000);
-    return { image: `data:image/png;base64,${data}`, text };
+    const settings = isPreview ? [] : await target.locator(SEL.setting).evaluateAll(els => els.map(e => ({
+      label: (e.textContent ?? '').trim(), toggle: e.classList.contains('toggle-label'),
+    })));
+    return { image: `data:image/png;base64,${data}`, settings };
   } finally {
     await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
     await cdp.detach().catch(() => {});

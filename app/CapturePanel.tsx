@@ -5,8 +5,9 @@ import { Progress } from '@/components/glint/progress';
 import { ImageIcon, StopIcon, WindowIcon } from '@/icons/icon';
 import { api } from '@/lib/api';
 import type { Status } from '@/lib/browser';
+import type { Setting } from '@/lib/writer';
 
-type Props = { onCapture: (c: { image: string; text: string; tab: string; widget: string }) => Promise<void>; onError: (m: string) => void };
+type Props = { onCapture: (c: { image: string; settings: Setting[]; tab: string; widget: string }) => Promise<void>; onError: (m: string) => void };
 
 export default function CapturePanel({ onCapture, onError }: Props) {
   const [status, setStatus] = useState<Status>({ state: 'closed' });
@@ -48,7 +49,7 @@ export default function CapturePanel({ onCapture, onError }: Props) {
       if (stop.current) break;
       setJob({ done, total: picked.length, tab });
       try {
-        const shot = await api<{ image: string; text: string }>('capture', { tab });
+        const shot = await api<{ image: string; settings: Setting[] }>('capture', { tab });
         await onCapture({ ...shot, tab, widget: status.widget });
       } catch (e) { failed.push(`${tab}: ${(e as Error).message}`); }
     }

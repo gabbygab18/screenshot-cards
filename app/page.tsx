@@ -7,8 +7,8 @@ import { Input } from '@/components/glint/input';
 import { Slider } from '@/components/glint/slider';
 import { Tabs, TabsList, TabsTrigger } from '@/components/glint/tabs';
 import { ColumnsIcon, CopyIcon, DownloadIcon, ScissorsIcon, SparklesIcon, UploadIcon, X } from '@/icons/icon';
-import { api } from '@/lib/api';
 import { DEFAULTS, H, W, copyText, download, draw, fileName, hasName, isSplit, loadItem, newItem, prefixFor, tabFromFile, type Item, type Mode, type Style } from '@/lib/cards';
+import { writeCopy, type Setting } from '@/lib/writer';
 import CapturePanel from './CapturePanel';
 import CutEditor from './CutEditor';
 
@@ -20,14 +20,6 @@ const SLIDERS = [
   ['pad', 'Padding inside cards', 0, 200],
 ] as const;
 
-/** Pasted screenshots have no settings text, so Claude reads a smaller copy of the image instead. */
-function smallPng(src: HTMLCanvasElement) {
-  const k = Math.min(1, 1500 / Math.max(src.width, src.height));
-  const c = Object.assign(document.createElement('canvas'), { width: src.width * k, height: src.height * k });
-  c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
-  return c.toDataURL('image/png');
-}
-
 export default function Page() {
   const [items, setItems] = useState<Item[]>([]);
   const [curId, setCurId] = useState<number>();
@@ -36,7 +28,6 @@ export default function Page() {
   const [msg, setMsg] = useState('');
   const [note, setNote] = useState('');
   const [over, setOver] = useState(false);
-  const [writing, setWriting] = useState<number[]>([]);
   const prefix = useRef('linked-in-page-jobs-'); // file name start for the next pasted screenshot
   const out = useRef<HTMLCanvasElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -47,7 +38,7 @@ export default function Page() {
   const next = items[index + 1] as Item | undefined;
   const paired = cur?.shots.length === 2;
 
-  const patch = (p: Partial<Item>, id = curId) => setItems(list => list.map(it => (it.id === id ? { ...it, ...p } : it)));
+  const patch = (p: Partial<Item>) => setItems(list => list.map(it => (it.id === curId ? { ...it, ...p } : it)));
   const changeStyle = (s: Style) => {
     setStyle(s);
     try { localStorage.cardStyle = JSON.stringify(s); } catch {}
@@ -65,32 +56,21 @@ export default function Page() {
     }
   }
 
-  async function addCapture({ image, ...d }: { image: string; text: string; tab: string; widget: string }) {
+  async function addCapture({ image, ...d }: { image: string; settings: Setting[]; tab: string; widget: string }) {
     const blob = await (await fetch(image)).blob();
     prefix.current = prefixFor(d.widget);
-    const it = await loadItem(blob, { ...d, prefix: prefix.current });
+    const it = await loadItem(blob, { ...d, ...writeCopy(d), variant: 1, prefix: prefix.current });
     setItems(list => [...list, it]);
     setCurId(it.id);
   }
 
-  async function writeCopy(list: Item[]) {
+  function write(list: Item[]) {
     const blank = list.find(it => !hasName(it));
     if (blank) { setCurId(blank.id); setMsg('Type the tab name first so the copy knows what it is about.'); return; }
     setMsg('');
-    setWriting(list.map(it => it.id));
-    // Two at a time: each one starts its own Claude process.
-    const queue = [...list];
-    await Promise.all([0, 1].map(async () => {
-      for (let it = queue.shift(); it; it = queue.shift()) {
-        const { id, widget, tab, text, prefix, shots } = it;
-        try {
-          patch(await api<{ title: string; description: string }>('copy', {
-            tab, text, widget: widget || prefix.replace(/-/g, ' ').trim(), image: text ? undefined : smallPng(shots[0].canvas),
-          }), id);
-        } catch (e) { setMsg((e as Error).message); }
-        setWriting(w => w.filter(x => x !== id));
-      }
-    }));
+    const ids = new Set(list.map(it => it.id));
+    setItems(all => all.map(it => (ids.has(it.id)
+      ? { ...it, ...writeCopy({ ...it, widget: it.widget || it.prefix.replace(/-/g, ' ').trim() }, it.variant), variant: it.variant + 1 } : it)));
   }
 
   async function copyAll(list: Item[]) {
@@ -217,7 +197,7 @@ export default function Page() {
             {items.length > 1 && (
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" disabled={!bg} startIcon={<DownloadIcon />} onClick={saveAll}>Download all</Button>
-                <Button variant="outline" loading={writing.length > 0} startIcon={<SparklesIcon />} onClick={() => writeCopy(items.filter(it => !it.title))}
+                <Button variant="outline" startIcon={<SparklesIcon />} onClick={() => write(items.filter(it => !it.title))}
                   disabled={written.length === items.length}>Write missing copy</Button>
                 <Button variant="outline" disabled={!written.length} startIcon={<CopyIcon />} onClick={() => copyAll(written)}>Copy all text</Button>
               </div>
@@ -231,7 +211,7 @@ export default function Page() {
               <h2 className="mr-auto font-semibold">{index + 1}. {cur.tab || 'No name'}</h2>
               <span role="status" className="text-sm text-muted-foreground">{note}</span>
               <Button size="sm" variant="ghost" disabled={!cur.title && !cur.description} startIcon={<CopyIcon />} onClick={() => copyAll([cur])}>Copy</Button>
-              <Button size="sm" variant="secondary" loading={writing.includes(cur.id)} disabled={writing.length > 0} startIcon={<SparklesIcon />} onClick={() => writeCopy([cur])}>
+              <Button size="sm" variant="secondary" startIcon={<SparklesIcon />} onClick={() => write([cur])}>
                 {cur.title ? 'Rewrite' : 'Write copy'}
               </Button>
             </div>
