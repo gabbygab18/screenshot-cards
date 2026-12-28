@@ -1,4 +1,5 @@
 // The library: every screenshot and its settings, kept in this computer's IndexedDB.
+import type { Blog } from './blog';
 import type { Item, Shot } from './cards';
 
 type SavedItem = Omit<Item, 'shots'> & { shots: Omit<Shot, 'url' | 'thumbUrl'>[] };
@@ -39,4 +40,12 @@ export async function saveLibrary(items: Item[]) {
   tx.objectStore('meta').put(items.map(it => it.id), 'order');
   await done;
   saved = now;
+}
+
+/** Blog drafts are small, so they are kept as one list. */
+export async function loadBlogs(): Promise<Blog[]> {
+  return (await ask<Blog[] | undefined>((await open()).transaction('meta').objectStore('meta').get('blogs'))) ?? [];
+}
+export async function saveBlogs(blogs: Blog[]) {
+  await ask((await open()).transaction('meta', 'readwrite').objectStore('meta').put(blogs, 'blogs'));
 }

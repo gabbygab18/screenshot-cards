@@ -54,3 +54,17 @@
   button { cursor: pointer; }
 }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* Blog draft preview */
+.blog { line-height: 1.65; }
+.blog > * + * { margin-top: 0.9rem; }
+.blog h2 { margin-top: 2rem; font-size: 1.35rem; font-weight: 700; }
+.blog h2:first-child { margin-top: 0; }
+.blog h3 { margin-top: 1.4rem; font-size: 1.08rem; font-weight: 600; }
+.blog ul { list-style: disc; padding-left: 1.4rem; }
+.blog ol { list-style: decimal; padding-left: 1.4rem; }
+.blog li + li { margin-top: 0.3rem; }
+.blog a { color: var(--primary); text-decoration: underline; }
+.blog figure { display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; border-radius: 0.75rem; background: var(--muted); padding: 1rem; }
+.blog figure img { max-height: 24rem; max-width: 100%; }
+.blog figcaption { width: 100%; text-align: center; font-size: 0.85rem; color: var(--muted-foreground); }

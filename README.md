@@ -10,6 +10,8 @@ Captures the settings tabs of a SociableKIT widget, places them on the blue back
 
 Copy is written inside the app. No AI account or API key is needed. To change the wording, edit the patterns in `lib/writer.ts`.
 
+The Blogs tab drafts customer stories and how-to posts the same way. Sentences, widget names and website builder steps are in `lib/blog.ts`. SociableKIT's free plan limits are mentioned there, so update them if the plans change.
+
 Screenshots stay in the app's library, on your computer only, until you remove them. Downloaded images go to your Downloads folder.
 
 ## Work on it
@@ -19,6 +21,6 @@ Screenshots stay in the app's library, on your computer only, until you remove t
 | `npm run dev` | Run in the browser at http://127.0.0.1:3000 |
 | `npm run app` | Run as a desktop app |
 | `npm run dist` | Build the installer into `release/` |
-| `npm test` | Test the splitting and copy writing |
+| `npm test` | Test the splitting, copy and blog writing |
 
 To send out an update, raise `version` in `package.json` and run `npm run dist` again. Installing it replaces the old version.

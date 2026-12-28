@@ -60,7 +60,7 @@ else {
     Menu.setApplicationMenu(null);
     const url = await startServer();
     win = new BrowserWindow({ width: 1440, height: 900, minWidth: 700, minHeight: 500, backgroundColor: '#f3f5fa', title: 'Screenshot Cards' });
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('https://')) shell.openExternal(url); return { action: 'deny' }; });
     win.webContents.on('will-navigate', (e, to) => { if (new URL(to).origin !== url) e.preventDefault(); });
     win.webContents.session.on('will-download', saveDownload);
     await win.loadURL(url);

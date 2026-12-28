@@ -13,6 +13,7 @@ import {
 } from '@/lib/cards';
 import { loadLibrary, saveLibrary } from '@/lib/store';
 import { writeCopy, type Setting } from '@/lib/writer';
+import BlogsTab from './BlogsTab';
 import CapturePanel from './CapturePanel';
 import CutEditor from './CutEditor';
 import ImageEditor from './ImageEditor';
@@ -31,6 +32,7 @@ export default function Page() {
   const [style, setStyle] = useState<Style>(DEFAULTS);
   const [bg, setBg] = useState<HTMLImageElement>();
   const [msg, setMsg] = useState('');
+  const [view, setView] = useState('screenshots');
   const [note, setNote] = useState('');
   const [over, setOver] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -155,11 +157,11 @@ export default function Page() {
 
   useEffect(() => {
     if (!cur || !bg || pics?.shots !== cur.shots) return;
-    const id = requestAnimationFrame(() => draw(cur, pics.images, out.current!, bg, style));
+    const id = requestAnimationFrame(() => { if (out.current) draw(cur, pics.images, out.current, bg, style); });
     return () => cancelAnimationFrame(id);
-  }, [cur, pics, bg, style]);
+  }, [cur, pics, bg, style, view]);
 
-    async function save(it: Item, name?: string) {
+  async function save(it: Item, name?: string) {
     if (!bg) return false;
     if (!hasName(it)) {
       setCurId(it.id);
@@ -212,14 +214,24 @@ export default function Page() {
   }
 
   const written = folder.filter(it => it.title);
+  const views = (
+    <Tabs value={view} onValueChange={setView} className="mb-6">
+      <TabsList aria-label="Section" className="w-full">
+        <TabsTrigger value="screenshots" className="flex-1">Screenshots</TabsTrigger>
+        <TabsTrigger value="blogs" className="flex-1">Blogs</TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+  if (view === 'blogs') return <BlogsTab items={items} style={style} bg={bg} header={views} />;
 
   return (
     <div className="grid min-h-screen lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)_330px]">
       <aside className="border-b bg-card p-5 lg:overflow-y-auto lg:border-r lg:border-b-0">
-        <h1 className="mb-6 text-lg font-bold">Screenshot cards</h1>
+        <h1 className="mb-4 text-lg font-bold">Screenshot cards</h1>
+        {views}
         <CapturePanel onCapture={addCapture} onError={setMsg} />
         {folders.length > 0 && (
-          <nav className="mt-8 grid gap-1" aria-label="Library">
+          <nav className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-1" aria-label="Library">
             <h2 className="mb-1 font-semibold">Library</h2>
             {folders.map(f => (
               <button key={f} aria-current={!!cur && folderOf(cur) === f} onClick={() => setCurId(items.find(it => folderOf(it) === f)?.id)}
