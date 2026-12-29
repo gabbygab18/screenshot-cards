@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/glint/button';
 import { CopyIcon, EditIcon, StopIcon, WindowIcon } from '@/icons/icon';
-import { problem, success, toast } from '@/lib/alert';
+import { confirm, problem, success, toast } from '@/lib/alert';
 import { api } from '@/lib/api';
 import { folderOf, hasName, toWebp, uniqueNames, type Item, type Style } from '@/lib/cards';
 import { STATES, type State } from '@/lib/store';
@@ -15,13 +15,13 @@ const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 const dataUrl = (b: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.onerror = () => no(r.error); r.readAsDataURL(b); });
 const isAdded = (it: Item) => !!it.added && it.added === it.title.trim(); // a new title is a new feature
 
-/** One widget at a time, like the Features page of the SociableKIT admin: copy the text, or fill in the Add feature form. The user clicks Create. */
+/** One widget at a time, like the Features page of the SociableKIT admin: copy the text, or add it to the live product page. */
 export default function FeaturesTab({ items, cur, style, bg, header, hidden, stateOf, onOpen, onEdit, onAdded, onDone, onBusy }: Props) {
   const [step, setStep] = useState('');
-  const [waiting, setWaiting] = useState(false);
   const [result, setResult] = useState({ widget: '', text: '' });
-  const order = useRef(''); // 'skip' or 'stop', set by the buttons
-  const last = useRef(''); // the title this app filled in last, so its own leftover text may be replaced
+  const [stopping, setStopping] = useState(false);
+  const stop = useRef(false);
+  const last = useRef(''); // the title this app sent last, so its own leftover text may be replaced
 
   const widgets = [...new Set(items.map(folderOf))];
   const widget = cur ? folderOf(cur) : '';
@@ -31,51 +31,52 @@ export default function FeaturesTab({ items, cur, style, bg, header, hidden, sta
     try { await navigator.clipboard.writeText(text.trim()); toast(`${what} copied`); } catch { problem('Copying was blocked. Select the text and copy it by hand.'); }
   }
 
-  /** Fills in the form for each feature and waits for the user to click Create. */
+  /** Adds the features one by one. Stops at the first one that is not saved, and never sends one twice. */
   async function add(todo: Item[]) {
     if (!bg) return;
     setResult({ widget, text: '' });
     const blank = todo.find(it => !hasName(it) || !it.title.trim() || !it.description.trim());
     if (blank) { problem(`${blank.tab || 'One screenshot'} needs a tab name, a title and a description first. Click Edit to add them.`); return; }
-    const names = uniqueNames(list), one = todo.length === 1, there = new Set(list.filter(isAdded).map(it => it.id));
-    let added = 0, existed = 0, skipped = 0;
-    order.current = '';
+    const one = todo.length === 1;
+    if (!one && !(await confirm(`Add ${todo.length} features to ${widget}?`, 'They are saved to the live product page right away. Titles that are already there are skipped.', 'Add all', false))) return;
+    const names = uniqueNames(list), there = new Set(list.filter(isAdded).map(it => it.id));
+    let added = 0, existed = 0;
+    stop.current = false;
+    setStopping(false);
     onBusy(true);
     try {
       for (const [i, it] of todo.entries()) {
-        if (order.current === 'stop') break;
-        order.current = '';
+        if (stop.current) break;
         const title = it.title.trim(), at = `${widget}, ${one ? it.tab : `${i + 1} of ${todo.length}: ${it.tab}`}`;
-        setStep(`${at}. Filling in the form.`);
+        setStep(`${at}. Adding it to SociableKIT.`);
         const blob = await toWebp(it, bg, style);
         if (!blob) throw new Error('This browser cannot make WebP images.');
-        const did = await api<'filled' | 'exists'>('feature', { widget, title, description: it.description.trim(), image: await dataUrl(blob), name: names[list.indexOf(it)], last: last.current });
-        if (did === 'exists') { existed++; there.add(it.id); onAdded(it); continue; }
+        const before = last.current;
         last.current = title;
-        setStep(`${at}. Check the form in Chrome, then click Create.`);
-        setWaiting(true);
-        let away = 0, missing = 0;
-        while (!order.current) {
+        const did = await api<'sent' | 'exists'>('feature', { widget, title, description: it.description.trim(), image: await dataUrl(blob), name: names[list.indexOf(it)], last: before });
+        if (did === 'exists') { existed++; there.add(it.id); onAdded(it); continue; }
+        setStep(`${at}. Checking that it was saved.`);
+        let away = 0, missing = 0, open = 0;
+        for (;;) {
           await pause(1000);
           const s = await api<string>('feature-state', { widget, title });
           if (s === 'added') { added++; there.add(it.id); onAdded(it); break; }
           away = s === 'away' ? away + 1 : 0;
           missing = s === 'missing' ? missing + 1 : 0;
+          open = s === 'open' ? open + 1 : 0;
+          if (open > 20) throw new Error(`The form is still open after clicking Create for ${it.tab}. Look at it in the Chrome window: SociableKIT may show what is wrong there.`);
           if (away === 4) await api('feature-list', { widget }); // saving may close the list or reload the page
-          if (away > 20 || missing > 10) throw new Error(`${it.tab} is not in the features list. If you clicked Create, reload the admin page and try again: titles that are already there are not added twice.`);
+          if (away > 20 || missing > 10) throw new Error(`${it.tab} is not in the features list. Reload the admin page and look for it, then try again. Titles that are already there are not added twice.`);
         }
-        setWaiting(false);
-        if (order.current === 'skip') skipped++;
       }
       if (list.every(it => there.has(it.id))) onDone(widget);
-      if (order.current !== 'stop') {
+      if (one || !stop.current) {
         if (one && existed) problem(`${widget} already has a feature with this title, so it was not added again.`, 'Already there');
         else if (one && added) success('Feature added', `${todo[0].tab} is in the features of ${widget}.`);
-        else if (!one) success(skipped ? 'Finished, with some skipped' : `${widget} is done`, [`${added} added`, existed && `${existed} already there`, skipped && `${skipped} skipped`].filter(Boolean).join(', ') + '.');
+        else if (!one) success(`${widget} is done`, [`${added} added`, existed && `${existed} already there`].filter(Boolean).join(', ') + '.');
       }
     } catch (e) { problem((e as Error).message, 'Adding stopped'); }
-    setResult({ widget, text: [`${added} added to ${widget}`, existed && `${existed} already there`, skipped && `${skipped} skipped`].filter(Boolean).join(', ') + '.' });
-    setWaiting(false);
+    setResult({ widget, text: [`${added} added to ${widget}`, existed && `${existed} already there`].filter(Boolean).join(', ') + '.' });
     setStep('');
     onBusy(false);
   }
@@ -107,14 +108,11 @@ export default function FeaturesTab({ items, cur, style, bg, header, hidden, sta
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="mr-auto text-xl font-bold">{widget} features</h2>
               {step ? (
-                <>
-                  <Button variant="ghost" disabled={!waiting} onClick={() => { order.current = 'skip'; }}>Skip this one</Button>
-                  <Button variant="outline" disabled={!waiting} startIcon={<StopIcon />} onClick={() => { order.current = 'stop'; }}>Stop adding</Button>
-                </>
+                <Button variant="outline" disabled={stopping} startIcon={<StopIcon />} onClick={() => { stop.current = true; setStopping(true); }}>{stopping ? 'Stopping' : 'Stop after this one'}</Button>
               ) : <Button disabled={!bg} startIcon={<WindowIcon />} onClick={() => add(list)}>Add all {list.length}</Button>}
             </div>
             <p role="status" className={`text-sm ${step ? 'font-medium' : 'text-muted-foreground'}`}>
-              {step || (result.widget === widget && result.text) || 'Add feature fills in the form in the SociableKIT admin. Check it there and click Create yourself.'}
+              {step || (result.widget === widget && result.text) || 'Add feature saves the title, description and image to the live product page. Check the text here first.'}
             </p>
             <ol className="grid gap-3">
               {list.map((it, i) => (

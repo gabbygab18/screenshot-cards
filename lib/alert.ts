@@ -11,5 +11,5 @@ export const problem = (text: string, title = 'Something needs your attention') 
 export const success = (title: string, text = '') => { show({ icon: 'success', title, text }); };
 /** A small message in the corner that goes away by itself. */
 export const toast = (title: string) => { show({ toast: true, position: 'top-end', icon: 'success', title, timer: 3000, showConfirmButton: false }); };
-export const confirm = async (title: string, text: string, yes: string) =>
-  (await show({ icon: 'question', title, text, showCancelButton: true, confirmButtonText: yes, confirmButtonColor: '#b42318', focusCancel: true })).isConfirmed;
+export const confirm = async (title: string, text: string, yes: string, danger = true) =>
+  (await show({ icon: 'question', title, text, showCancelButton: true, confirmButtonText: yes, focusCancel: true, ...(danger && { confirmButtonColor: '#b42318' }) })).isConfirmed;

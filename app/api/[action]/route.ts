@@ -1,4 +1,4 @@
-import { featureState, fillFeature, reopenList } from '@/lib/admin';
+import { addFeature, featureState, reopenList } from '@/lib/admin';
 import { capture, closeQueue, open, openWidget, status, widgets } from '@/lib/browser';
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -15,7 +15,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
     if (action === 'widgets') return Response.json(await widgets());
     if (action === 'widget') return Response.json(await openWidget(str(body.id, 20)));
     if (action === 'finish') return Response.json((await closeQueue()) ?? {});
-    if (action === 'feature') return Response.json(await fillFeature({
+    if (action === 'feature') return Response.json(await addFeature({
       widget: str(body.widget, 200), title: str(body.title, 500), description: str(body.description, 5000), image: str(body.image, 40_000_000), name: str(body.name, 200), last: str(body.last, 500),
     }));
     if (action === 'feature-state') return Response.json(await featureState(str(body.widget, 200), str(body.title, 500)));

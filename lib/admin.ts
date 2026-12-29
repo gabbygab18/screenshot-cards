@@ -1,4 +1,4 @@
-// Fills in the "Add feature" form of the SociableKIT admin. It never clicks Create, Edit or Delete: the user saves each feature.
+// Fills in the "Add feature" form of the SociableKIT admin. It adds new features only: it never clicks Edit or Delete, and it clicks Create once per feature.
 import type { Page } from 'playwright-core';
 import { connect, open, running } from './browser';
 import { hasTitle, readHeading, sameWidget } from './feature';
@@ -75,8 +75,8 @@ async function readList(page: Page) {
 }
 
 export type Feature = { widget: string; title: string; description: string; image: string; name: string; last: string };
-/** Returns 'exists' when the widget already has a feature with this title. `last` is the title this app filled in before, which may be replaced. */
-export async function fillFeature(f: Feature): Promise<'filled' | 'exists'> {
+/** Fills in the form and clicks Create once. Returns 'exists' when the widget already has a feature with this title. `last` is the title this app filled in before, which may be replaced. */
+export async function addFeature(f: Feature): Promise<'sent' | 'exists'> {
   if (!f.title || !f.description || !f.image.startsWith('data:image/webp;base64,')) throw new Error('This screenshot has no title, description or image yet.');
   const page = await ready();
   await openList(page, f.widget);
@@ -97,11 +97,16 @@ export async function fillFeature(f: Feature): Promise<'filled' | 'exists'> {
   await form.locator('textarea').first().fill(f.description);
   await form.locator('input[type="file"]').first().setInputFiles({ name: f.name, mimeType: 'image/webp', buffer: Buffer.from(f.image.slice(f.image.indexOf(',') + 1), 'base64') });
   if ((await form.locator(SEL.title).inputValue()) !== f.title || (await form.locator('textarea').first().inputValue()) !== f.description)
-    throw new Error('The form did not keep the text. Check it before you click Create.');
-  return 'filled';
+    throw new Error('The form did not keep the text, so nothing was saved. Try again.');
+  if (!(await form.locator('input[type="file"]').first().evaluate(e => (e as HTMLInputElement).files?.length))) throw new Error('The form did not keep the image, so nothing was saved. Try again.');
+  // Look once more: this saves to the live product page.
+  now = await look(page);
+  if (!now.add || !sameWidget(now.add.widget, f.widget) || now.add.title !== f.title) throw new Error('The form changed before it was saved, so nothing was saved. Try again.');
+  await page.locator(SEL.dialog).filter({ has: page.locator(SEL.title) }).filter({ visible: true }).locator('button').filter({ hasText: /^\s*create\s*$/i }).click({ timeout: 8000, noWaitAfter: true });
+  return 'sent';
 }
 
-/** After filling in: is the form still open, was the feature saved, or was the form closed without saving? */
+/** After Create: is the form still open, is the feature in the list, or did the form close without it? */
 export async function featureState(widget: string, title: string): Promise<'open' | 'added' | 'missing' | 'away'> {
   const page = await adminPage();
   if (!page || !onPage(page)) return 'away';
