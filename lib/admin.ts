@@ -58,9 +58,14 @@ async function openList(page: Page, widget: string) {
   if (now.add || now.list) return;
   if (now.any) throw new Error('Another window is open on the Features page. Close it, then try again.');
   const rows = page.locator(SEL.row).filter({ has: page.locator('button, a', { hasText: /edit features/i }) });
-  await rows.first().waitFor({ timeout: 15000 }).catch(() => { throw new Error(`Click Edit Features for ${widget} on the admin page, then try again.`); });
-  const names = await rows.evaluateAll(els => els.map(e => [...e.querySelectorAll<HTMLElement>('td')].flatMap(td => td.innerText.split('\n'))));
-  const i = names.findIndex(lines => lines.some(l => sameWidget(l, widget)));
+  let i = -1;
+  for (let go = 0; go < 2 && i < 0; go++) {
+    if (go) await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: 30000 }); // a search on the page may be hiding the widget
+    const some = await rows.first().waitFor({ timeout: go ? 15000 : 6000 }).then(() => true, () => false);
+    if (go && !some) throw new Error(`Click Edit Features for ${widget} on the admin page, then try again.`);
+    const names = await rows.evaluateAll(els => els.map(e => [...e.querySelectorAll<HTMLElement>('td')].flatMap(td => td.innerText.split('\n'))));
+    i = names.findIndex(lines => lines.some(l => sameWidget(l, widget)));
+  }
   if (i < 0) throw new Error(`${widget} was not found on the Features page. Rename the library folder to the exact name shown there, or click Edit Features for it yourself.`);
   await rows.nth(i).locator('button, a').filter({ hasText: /edit features/i }).first().click();
   for (let n = 0; n < 40 && !now.list; n++) { await wait(page, 250); now = await look(page); }

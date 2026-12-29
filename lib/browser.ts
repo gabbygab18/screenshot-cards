@@ -48,7 +48,16 @@ export async function running() {
   try { return (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(800) })).ok; } catch { return false; }
 }
 export async function connect() {
-  if (!store.skBrowser?.isConnected()) store.skBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
+  if (!store.skBrowser?.isConnected()) {
+    store.skBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
+    // Without a listener, Playwright cancels every browser question by itself, so "Delete this feature?" was answered No before the user could see it.
+    // Questions are left to the user. Messages are closed, because they would hold up the app, and so is everything in the app's own tab.
+    for (const c of store.skBrowser.contexts()) c.on('dialog', d => {
+      const own = !!store.skQueue && d.page() === store.skQueue;
+      if (own && d.type() === 'beforeunload') d.accept().catch(() => {});
+      else if (own || d.type() === 'alert') d.dismiss().catch(() => {});
+    });
+  }
   return store.skBrowser;
 }
 async function customizer(): Promise<Page | undefined> {
