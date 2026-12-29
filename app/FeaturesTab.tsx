@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/glint/button';
-import { CopyIcon, EditIcon, StopIcon, WindowIcon } from '@/icons/icon';
+import { CopyIcon, EditIcon, StopIcon, TrashIcon, WindowIcon } from '@/icons/icon';
 import { confirm, problem, success, toast } from '@/lib/alert';
 import { api } from '@/lib/api';
 import { folderOf, hasName, toWebp, uniqueNames, type Item, type Style } from '@/lib/cards';
@@ -10,13 +10,14 @@ type Props = {
   items: Item[]; cur?: Item; style: Style; bg?: HTMLImageElement; header: ReactNode; hidden: boolean;
   stateOf: (widget: string) => State | undefined;
   onOpen: (it: Item) => void; onEdit: (it: Item) => void; onAdded: (it: Item) => void; onDone: (widget: string) => void; onBusy: (busy: boolean) => void;
+  undoBar: ReactNode; onDelete: (it: Item) => void; onDeleteAll: () => void; // from this app only, never from SociableKIT
 };
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
 const dataUrl = (b: Blob) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.onerror = () => no(r.error); r.readAsDataURL(b); });
 const isAdded = (it: Item) => !!it.added && it.added === it.title.trim(); // a new title is a new feature
 
 /** One widget at a time, like the Features page of the SociableKIT admin: copy the text, or add it to the live product page. */
-export default function FeaturesTab({ items, cur, style, bg, header, hidden, stateOf, onOpen, onEdit, onAdded, onDone, onBusy }: Props) {
+export default function FeaturesTab({ items, cur, style, bg, header, hidden, stateOf, onOpen, onEdit, onAdded, onDone, onBusy, undoBar, onDelete, onDeleteAll }: Props) {
   const [step, setStep] = useState('');
   const [result, setResult] = useState({ widget: '', text: '' });
   const [stopping, setStopping] = useState(false);
@@ -103,13 +104,19 @@ export default function FeaturesTab({ items, cur, style, bg, header, hidden, sta
       </aside>
 
       <main className="flex min-w-0 flex-col gap-4 p-5 lg:overflow-y-auto">
+        {undoBar}
         {cur ? (
           <>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="mr-auto text-xl font-bold">{widget} features</h2>
               {step ? (
                 <Button variant="outline" disabled={stopping} startIcon={<StopIcon />} onClick={() => { stop.current = true; setStopping(true); }}>{stopping ? 'Stopping' : 'Stop after this one'}</Button>
-              ) : <Button disabled={!bg} startIcon={<WindowIcon />} onClick={() => add(list)}>Add all {list.length}</Button>}
+              ) : (
+                <>
+                  <Button variant="ghost" className="text-destructive" startIcon={<TrashIcon />} onClick={onDeleteAll}>Delete all {list.length}</Button>
+                  <Button disabled={!bg} startIcon={<WindowIcon />} onClick={() => add(list)}>Add all {list.length}</Button>
+                </>
+              )}
             </div>
             <p role="status" className={`text-sm ${step ? 'font-medium' : 'text-muted-foreground'}`}>
               {step || (result.widget === widget && result.text) || 'Add feature saves the title, description and image to the live product page. Check the text here first.'}
@@ -128,6 +135,7 @@ export default function FeaturesTab({ items, cur, style, bg, header, hidden, sta
                       <Button size="sm" variant="outline" disabled={!it.title} startIcon={<CopyIcon />} onClick={() => copy('Title', it.title)}>Copy title</Button>
                       <Button size="sm" variant="outline" disabled={!it.description} startIcon={<CopyIcon />} onClick={() => copy('Description', it.description)}>Copy description</Button>
                       <Button size="sm" variant="ghost" startIcon={<EditIcon />} onClick={() => onEdit(it)}>Edit</Button>
+                      <Button size="sm" variant="ghost" className="text-destructive" disabled={!!step} startIcon={<TrashIcon />} onClick={() => onDelete(it)}>Delete</Button>
                       <Button size="sm" variant="secondary" className="sm:ml-auto" disabled={!bg || !!step} startIcon={<WindowIcon />} onClick={() => add([it])}>Add feature</Button>
                     </div>
                   </div>

@@ -24,3 +24,4 @@ export { ImageRefreshIcon } from './ImageRefreshIcon';
 export { RowsIcon } from './RowsIcon';
 export { ZoomInIcon } from './ZoomInIcon';
 export { ZoomOutIcon } from './ZoomOutIcon';
+export { TrashIcon } from './TrashIcon';

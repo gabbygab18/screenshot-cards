@@ -209,7 +209,7 @@ export default function Page() {
     if (cur && list.includes(cur)) setCurId((folder.slice(index + 1).find(it => left.includes(it)) ?? folder.slice(0, index).reverse().find(it => left.includes(it)) ?? left[left.length - 1])?.id);
   }
   async function removeFolder() {
-    if (cur && await confirm(`Remove all ${folder.length} screenshots?`, `This empties ${folderOf(cur)} in your library, with its titles and descriptions. You can undo it right after.`, 'Remove all')) remove(folder);
+    if (cur && await confirm(`Remove all ${folder.length} screenshots?`, `This empties ${folderOf(cur)} in your library, with its titles and descriptions. Features already on SociableKIT stay there. You can undo it right after.`, 'Remove all')) remove(folder);
   }
   function undoRemove() {
     const list = [...items];
@@ -244,6 +244,13 @@ export default function Page() {
     if (to) setCurId(items.find(it => folderOf(it) === to)?.id);
   }
 
+  const undoBar = removed.length > 0 && (
+    <div role="status" className="flex items-center gap-2 rounded-lg border bg-card py-1.5 pr-1.5 pl-3 text-sm">
+      <span className="mr-auto">Removed {removed.length === 1 ? removed[0].it.tab || 'screenshot' : `${removed.length} screenshots`}.</span>
+      <Button size="sm" variant="secondary" startIcon={<UndoIcon />} onClick={undoRemove}>Undo</Button>
+      <Button size="sm" variant="ghost" onClick={() => setRemoved([])}>Dismiss</Button>
+    </div>
+  );
   const written = folder.filter(it => it.title);
   const views = (
     <Tabs value={view} onValueChange={setView} className="mb-6">
@@ -258,7 +265,7 @@ export default function Page() {
   return (<>
     {view === 'blogs' && <BlogsTab items={items} style={style} bg={bg} header={views} />}
     {(view === 'features' || adding) && (
-      <FeaturesTab items={items} cur={cur} style={style} bg={bg} header={views} hidden={view !== 'features'} stateOf={stateOf} onBusy={setAdding}
+      <FeaturesTab items={items} cur={cur} style={style} bg={bg} header={views} hidden={view !== 'features'} stateOf={stateOf} onBusy={setAdding} undoBar={undoBar} onDelete={it => remove([it])} onDeleteAll={removeFolder}
         onOpen={it => setCurId(it.id)} onEdit={it => { setCurId(it.id); setView('screenshots'); }} onDone={f => setState(f, 'done')}
         onAdded={it => setItems(all => all.map(x => (x.id === it.id ? { ...x, added: it.title.trim() } : x)))} />
     )}
@@ -291,13 +298,7 @@ export default function Page() {
 
       <main className={`${cur ? "" : "lg:col-span-2"} flex min-w-0 flex-col gap-4 p-5 lg:overflow-y-auto ${over ? 'ring-4 ring-primary ring-inset' : ''}`}>
         <p role="status" className="text-sm font-medium text-destructive empty:hidden">{msg}</p>
-        {removed.length > 0 && (
-          <div role="status" className="flex items-center gap-2 rounded-lg border bg-card py-1.5 pr-1.5 pl-3 text-sm">
-            <span className="mr-auto">Removed {removed.length === 1 ? removed[0].it.tab || 'screenshot' : `${removed.length} screenshots`}.</span>
-            <Button size="sm" variant="secondary" startIcon={<UndoIcon />} onClick={undoRemove}>Undo</Button>
-            <Button size="sm" variant="ghost" onClick={() => setRemoved([])}>Dismiss</Button>
-          </div>
-        )}
+        {undoBar}
         {cur ? (
           <canvas ref={out} className="block h-auto w-full rounded-md" width={W} height={H} role="img" aria-label="Finished image preview" />
         ) : (
