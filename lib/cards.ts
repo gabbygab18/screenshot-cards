@@ -278,14 +278,18 @@ export const tabFromFile = (name: string) => {
   return /^(image|screenshot|screen shot|capture|snip|untitled|\d)/i.test(base) ? '' : base;
 };
 
-/** Returns false when the browser cannot encode WebP. */
-export async function download(it: Item, bg: CanvasImageSource, style: Style, name = fileName(it)) {
+/** Returns nothing when the browser cannot encode WebP. */
+export async function toWebp(it: Item, bg: CanvasImageSource, style: Style) {
   const canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
   const images = await loadImages(it.shots);
   draw(it, images, canvas, bg, style);
   images.forEach(i => i.close());
   const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/webp', 0.95));
-  if (blob?.type !== 'image/webp') return false;
+  return blob?.type === 'image/webp' ? blob : undefined;
+}
+export async function download(it: Item, bg: CanvasImageSource, style: Style, name = fileName(it)) {
+  const blob = await toWebp(it, bg, style);
+  if (!blob) return false;
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);

@@ -55,6 +55,12 @@
 }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
+/* SweetAlert2 pop-ups */
+.swal2-popup { border-radius: 1rem !important; font-family: inherit !important; color: var(--foreground) !important; }
+.swal2-title { font-size: 1.35rem !important; }
+.swal2-html-container { font-size: 0.95rem !important; overflow-wrap: anywhere; }
+.swal2-actions button { border-radius: var(--radius) !important; font-weight: 600; }
+
 /* Blog draft preview */
 .blog { line-height: 1.65; }
 .blog > * + * { margin-top: 0.9rem; }

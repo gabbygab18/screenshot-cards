@@ -1,14 +1,14 @@
 {
   "name": "screenshot-cards",
   "private": true,
-  "version": "1.5.0",
+  "version": "1.7.0",
   "description": "Turns SociableKIT widget settings into landing page images and copy.",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
     "build": "next build",
-    "test": "node --test lib/cards.test.ts lib/writer.test.ts lib/blog.test.ts lib/plan.test.ts lib/topics.test.ts",
+    "test": "node --test lib/cards.test.ts lib/writer.test.ts lib/blog.test.ts lib/plan.test.ts lib/topics.test.ts lib/feature.test.ts",
     "app": "next build && node scripts/copy-assets.mjs && electron .",
     "dist": "next build && node scripts/copy-assets.mjs && electron-builder --win"
   },
@@ -19,6 +19,7 @@
     "playwright-core": "^1.66.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "sweetalert2": "^11.26.43",
     "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {

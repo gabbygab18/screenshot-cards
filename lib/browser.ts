@@ -22,7 +22,17 @@ const SEL = {
   panel: '.cz-panel-scroll',
   preview: '.cz-canvas .preview-frame',
   widget: '.cz-name',
+  loading: '.skeleton, .is-skeleton, [aria-busy="true"]',
   setting: '.toggle-label, .field-label, .template-name',
+};
+// The same for the My Widgets page. Widgets shared by teammates are left out.
+const LIST = {
+  card: '.widgets-grid .widget-card:not(.shared-group *)',
+  link: 'a.widget-card-title-link',
+  name: '.widget-card-name',
+  next: 'nav [aria-label="Next page"]:not([disabled]):not(.shared-group *)',
+  busy: '.widgets-grid[aria-busy="true"]:not(.shared-group *)',
+  empty: '.empty-state',
 };
 export const PREVIEW = 'Widget preview';
 
@@ -30,21 +40,27 @@ export type Status =
   | { state: 'closed' | 'browsing' }
   | { state: 'ready'; widget: string; tabs: string[] };
 
-const store = globalThis as { skBrowser?: Browser }; // survives dev reloads
+export type Widget = { id: string; type: string; name: string };
 
-async function running() {
+const store = globalThis as { skBrowser?: Browser; skQueue?: Page }; // survives dev reloads
+
+export async function running() {
   try { return (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(800) })).ok; } catch { return false; }
 }
-async function customizer(): Promise<Page | undefined> {
+export async function connect() {
   if (!store.skBrowser?.isConnected()) store.skBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
-  const pages = store.skBrowser.contexts().flatMap(c => c.pages()).filter(p => /\/customizer\/\d+/.test(p.url()));
+  return store.skBrowser;
+}
+async function customizer(): Promise<Page | undefined> {
+  const browser = await connect();
+  if (store.skQueue && !store.skQueue.isClosed()) return store.skQueue;
+  const pages = browser.contexts().flatMap(c => c.pages()).filter(p => /\/customizer\/\d+/.test(p.url()));
   for (const p of pages.reverse()) if (await p.locator(SEL.tab).count()) return p;
 }
 
 export async function open() {
   if (await running()) {
-    if (!store.skBrowser?.isConnected()) store.skBrowser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
-    const ctx = store.skBrowser.contexts()[0], page = (await customizer()) ?? ctx.pages()[0] ?? (await ctx.newPage());
+    const ctx = (await connect()).contexts()[0], page = (await customizer()) ?? ctx.pages()[0] ?? (await ctx.newPage());
     if (page.url() === 'about:blank') await page.goto(START);
     await page.bringToFront();
     return;
@@ -57,6 +73,54 @@ export async function open() {
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
     `--user-data-dir=${path.join(process.env.CARDS_DATA ?? process.cwd(), '.profile')}`, START,
   ], { detached: true, stdio: 'ignore' }).unref();
+}
+
+/** Several widgets are captured in a tab of their own, so a widget the user is editing is never left or reloaded. */
+async function queueTab() {
+  if (!(await running())) throw new Error('The Chrome window is closed. Open SociableKIT first.');
+  const browser = await connect();
+  if (!store.skQueue || store.skQueue.isClosed()) store.skQueue = await browser.contexts()[0].newPage();
+  return store.skQueue;
+}
+export async function closeQueue() {
+  await store.skQueue?.close().catch(() => {});
+  store.skQueue = undefined;
+}
+/** Waits until one of the selectors shows up, or says so when SociableKIT asks to sign in. */
+async function arrive(page: Page, to: string, sel: string) {
+  await page.goto(new URL(to, START).href, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForFunction(s => /^\/login/.test(location.pathname) || !!document.querySelector(s), sel, { timeout: 30000 });
+  if (/^\/login/.test(new URL(page.url()).pathname)) throw new Error('Sign in to SociableKIT in the Chrome window, then try again.');
+}
+
+export async function widgets(): Promise<Widget[]> {
+  try {
+    const page = await queueTab(), found = new Map<string, Widget>();
+    await arrive(page, '/widgets', `${LIST.card}, ${LIST.empty}`);
+    for (let n = 0; n < 100; n++) {
+      const rows = await page.locator(LIST.card).evaluateAll((els, l) => els.map(e => ({
+        id: e.querySelector(l.link)?.getAttribute('href')?.match(/\/customizer\/(\d+)/)?.[1] ?? '',
+        type: e.querySelector(l.link)?.textContent?.trim() ?? '', name: e.querySelector(l.name)?.textContent?.trim() ?? '',
+      })), LIST);
+      const before = found.size;
+      for (const w of rows) if (w.id && w.type) found.set(w.id, w);
+      const next = page.locator(LIST.next);
+      if (found.size === before || !(await next.count())) break;
+      const first = rows[0]?.id;
+      await next.first().click();
+      await page.waitForFunction(([l, id]) => !document.querySelector(l.busy)
+        && !document.querySelector(l.card)?.querySelector(l.link)?.getAttribute('href')?.endsWith(`/${id}`), [LIST, first] as const, { timeout: 20000 });
+    }
+    return [...found.values()];
+  } finally { await closeQueue(); }
+}
+
+/** Opens one widget in the capture tab and returns its sections. */
+export async function openWidget(id: string): Promise<string[]> {
+  if (!/^\d+$/.test(id)) throw new Error('This widget has no valid number.');
+  await arrive(await queueTab(), `/customizer/${id}`, SEL.tab);
+  const s = await status();
+  return s.state === 'ready' ? s.tabs : [];
 }
 
 export async function status(): Promise<Status> {
@@ -104,6 +168,10 @@ async function captureTab(page: Page, cdp: CDPSession, tab: string) {
     await page.waitForFunction(([sel, t]) => document.querySelector(sel)?.textContent?.trim() === t, [SEL.heading, tab] as const, { timeout: 8000 })
       .catch(() => { throw new Error(`The ${tab} tab did not open. A pop-up may be in the way.`); });
   }
+
+  // Templates and posts load after the tab opens. Do not photograph their placeholders.
+  if (!isPreview) await page.waitForFunction(([p, l]) => !document.querySelector(p)?.querySelector(l), [SEL.panel, SEL.loading] as const, { timeout: 15000 })
+    .catch(() => { throw new Error(`The ${tab} tab is still loading. Try it again.`); });
 
   const target = page.locator(isPreview ? SEL.preview : SEL.panel).first();
   if (!(await target.count())) throw new Error(`Could not find ${isPreview ? 'the widget preview' : 'the settings panel'}.`);

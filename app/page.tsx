@@ -11,10 +11,12 @@ import {
   DEFAULTS, H, W, copyText, download, draw, fileName, folderOf, hasName, isSplit, loadImages, loadItem, newItem, prefixFor, remeasure, suggestCuts, tabFromFile, uniqueNames,
   type Item, type Mode, type Shot, type Style,
 } from '@/lib/cards';
-import { loadLibrary, saveLibrary } from '@/lib/store';
+import { confirm, problem, toast } from '@/lib/alert';
+import { STATES, loadLibrary, loadStates, saveLibrary, saveStates, type State } from '@/lib/store';
 import { writeCopy, type Setting } from '@/lib/writer';
 import BlogsTab from './BlogsTab';
 import CapturePanel from './CapturePanel';
+import FillPanel from './FillPanel';
 import CutEditor from './CutEditor';
 import ImageEditor from './ImageEditor';
 
@@ -36,6 +38,7 @@ export default function Page() {
   const [note, setNote] = useState('');
   const [over, setOver] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [states, setStates] = useState<Record<string, State>>({});
   const [removed, setRemoved] = useState<{ it: Item; at: number }[]>([]); // the last thing removed, for Undo
   const [editing, setEditing] = useState<number>(); // which shot of the current item is open in the editor
   const [pics, setPics] = useState<{ shots: Shot[]; images: ImageBitmap[] }>();
@@ -47,6 +50,11 @@ export default function Page() {
   const cur = items.find(it => it.id === curId);
   const folders = [...new Set(items.map(folderOf))];
   const folder = cur ? items.filter(it => folderOf(it) === folderOf(cur)) : []; // everything saved for this widget
+  const stateOf = (f: string): State | undefined => {
+    const filled = items.some(it => folderOf(it) === f);
+    return states[f] === 'done' ? 'done' : filled ? states[f] ?? 'draft' : undefined;
+  };
+  const setState = (f: string, s: State) => setStates(all => ({ ...all, [f]: s }));
   const index = cur ? folder.indexOf(cur) : -1;
   const next = folder[index + 1] as Item | undefined;
   const paired = cur?.shots.length === 2;
@@ -60,41 +68,45 @@ export default function Page() {
   async function addFiles(files: File[]) {
     setMsg('');
     for (const f of files) {
-      if (!f.type.startsWith('image/')) { setMsg(`${f.name} is not an image, so it was skipped.`); continue; }
+      if (!f.type.startsWith('image/')) { problem(`${f.name} is not an image, so it was skipped.`); continue; }
       try {
         const it = await loadItem(f, { ...here.current, tab: tabFromFile(f.name) });
         setItems(list => [...list, it]);
         setCurId(it.id);
-      } catch { setMsg(`${f.name} could not be opened.`); }
+      } catch { problem(`${f.name} could not be opened.`); }
     }
   }
 
-  async function addCapture({ image, ...d }: { image: string; settings: Setting[]; tab: string; widget: string }) {
+  async function addCapture({ image, ...d }: { image: string; settings: Setting[]; tab: string; widget: string }, follow: boolean) {
     const blob = await (await fetch(image)).blob();
     const it = await loadItem(blob, { ...d, ...writeCopy(d), variant: 1, prefix: prefixFor(d.widget) });
     setItems(list => [...list, it]);
-    setCurId(it.id);
+    // While several widgets are captured, stay on the screenshot being reviewed or edited.
+    setCurId(id => (id && (!follow || document.querySelector('dialog[open]')) ? id : it.id));
   }
 
   function write(list: Item[]) {
     const blank = list.find(it => !hasName(it));
-    if (blank) { setCurId(blank.id); setMsg('Type the tab name first so the copy knows what it is about.'); return; }
+    if (blank) { setCurId(blank.id); problem('Type the tab name first so the copy knows what it is about.'); return; }
     setMsg('');
     const ids = new Set(list.map(it => it.id));
     setItems(all => all.map(it => (ids.has(it.id)
       ? { ...it, ...writeCopy({ ...it, widget: it.widget || it.prefix.replace(/-/g, ' ').trim() }, it.variant), variant: it.variant + 1 } : it)));
   }
 
-  async function copyAll(list: Item[]) {
+  const copyAll = (list: Item[]) => copy(list.map(it => copyText(it, folder.indexOf(it) + 1)).join('\n\n'));
+  async function copy(text: string, what = '') {
     try {
-      await navigator.clipboard.writeText(list.map(it => copyText(it, folder.indexOf(it) + 1)).join('\n\n'));
-      setNote('Copied');
+      await navigator.clipboard.writeText(text.trim());
+      setNote(what ? `${what} copied` : 'Copied');
       setTimeout(() => setNote(''), 2000);
-    } catch { setMsg('The browser blocked copying. Select the text and copy it by hand.'); }
+    } catch { problem('The browser blocked copying. Select the text and copy it by hand.'); }
   }
 
   useEffect(() => {
     loadLibrary().then(async saved => {
+      const known = await loadStates();
+      setStates(now => ({ ...known, ...now }));
       const list: Item[] = [];
       for (const it of saved) list.push(await remeasure(it).catch(() => it)); // one at a time, full-size images are large
       setItems(now => [...list.filter(it => !now.some(n => n.id === it.id)), ...now]); // React runs this twice in development
@@ -112,6 +124,10 @@ export default function Page() {
   }, [items, loaded]);
 
   useEffect(() => {
+    if (loaded) saveStates(states).catch(() => setMsg('Your latest changes could not be saved. This computer may be out of space.'));
+  }, [states, loaded]);
+
+  useEffect(() => {
     if (!cur) return;
     here.current = { widget: cur.widget, prefix: cur.prefix };
     try { localStorage.lastItem = cur.id; } catch {}
@@ -121,7 +137,7 @@ export default function Page() {
     try { setStyle({ ...DEFAULTS, ...JSON.parse(localStorage.cardStyle ?? '{}') }); } catch {}
     const img = new Image();
     img.onload = () => setBg(img);
-    img.onerror = () => setMsg('The blue background (public/bg.png) could not be loaded.');
+    img.onerror = () => problem('The blue background (public/bg.png) could not be loaded.');
     img.src = '/bg.png';
 
     const inDialog = () => !!document.querySelector('dialog[open]');
@@ -150,7 +166,7 @@ export default function Page() {
   useEffect(() => {
     if (!shots) return;
     let gone = false;
-    loadImages(shots).then(images => (gone ? images.forEach(i => i.close()) : setPics({ shots, images })), () => { if (!gone) setMsg('This screenshot could not be opened.'); });
+    loadImages(shots).then(images => (gone ? images.forEach(i => i.close()) : setPics({ shots, images })), () => { if (!gone) problem('This screenshot could not be opened.'); });
     return () => { gone = true; };
   }, [shots]);
   useEffect(() => () => pics?.images.forEach(i => i.close()), [pics]);
@@ -165,12 +181,12 @@ export default function Page() {
     if (!bg) return false;
     if (!hasName(it)) {
       setCurId(it.id);
-      setMsg('Type the tab name first. It becomes the last part of the file name.');
+      problem('Type the tab name first. It becomes the last part of the file name.');
       tab.current?.focus();
       return false;
     }
     const ok = await download(it, bg, style, name);
-    setMsg(ok ? '' : 'This browser cannot save WebP. Open this page in Chrome or Edge.');
+    if (!ok) problem('This browser cannot save WebP. Open this page in Chrome or Edge.');
     return ok;
   }
 
@@ -182,6 +198,7 @@ export default function Page() {
       if (!(await save(it, names[i]))) return;
       await new Promise(r => setTimeout(r, 300)); // browsers drop downloads fired back to back
     }
+    toast(`${folder.length} ${folder.length === 1 ? 'image' : 'images'} downloaded`);
   }
 
   function remove(list: Item[]) {
@@ -189,6 +206,9 @@ export default function Page() {
     const left = items.filter(it => !list.includes(it));
     setItems(left);
     if (cur && list.includes(cur)) setCurId((folder.slice(index + 1).find(it => left.includes(it)) ?? folder.slice(0, index).reverse().find(it => left.includes(it)) ?? left[left.length - 1])?.id);
+  }
+  async function removeFolder() {
+    if (cur && await confirm(`Remove all ${folder.length} screenshots?`, `This empties ${folderOf(cur)} in your library, with its titles and descriptions. You can undo it right after.`, 'Remove all')) remove(folder);
   }
   function undoRemove() {
     const list = [...items];
@@ -213,6 +233,16 @@ export default function Page() {
     setItems(list);
   }
 
+  function toggleDone() {
+    if (!cur) return;
+    const f = folderOf(cur), done = stateOf(f) === 'done';
+    setState(f, done ? 'draft' : 'done');
+    if (done) return;
+    // Go straight to the next draft, starting after this one.
+    const at = folders.indexOf(f), to = [...folders.slice(at + 1), ...folders.slice(0, at)].find(x => stateOf(x) !== 'done');
+    if (to) setCurId(items.find(it => folderOf(it) === to)?.id);
+  }
+
   const written = folder.filter(it => it.title);
   const views = (
     <Tabs value={view} onValueChange={setView} className="mb-6">
@@ -222,21 +252,21 @@ export default function Page() {
       </TabsList>
     </Tabs>
   );
-  if (view === 'blogs') return <BlogsTab items={items} style={style} bg={bg} header={views} />;
-
-  return (
-    <div className="grid min-h-screen lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)_330px]">
+  // The screenshots view stays alive behind Blogs, so a capture keeps running.
+  return (<>
+    {view === 'blogs' && <BlogsTab items={items} style={style} bg={bg} header={views} />}
+    <div hidden={view === 'blogs'} className="grid min-h-screen lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)_330px]">
       <aside className="border-b bg-card p-5 lg:overflow-y-auto lg:border-r lg:border-b-0">
         <h1 className="mb-4 text-lg font-bold">Screenshot cards</h1>
         {views}
-        <CapturePanel onCapture={addCapture} onError={setMsg} />
+        <CapturePanel onCapture={addCapture} stateOf={stateOf} onState={setState} has={(widget, t) => items.some(it => it.widget === widget && it.tab === t)} />
         {folders.length > 0 && (
           <nav className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-1" aria-label="Library">
             <h2 className="mb-1 font-semibold">Library</h2>
             {folders.map(f => (
               <button key={f} aria-current={!!cur && folderOf(cur) === f} onClick={() => setCurId(items.find(it => folderOf(it) === f)?.id)}
                 className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted aria-[current=true]:bg-secondary aria-[current=true]:font-medium">
-                <span className="truncate">{f}</span>
+                <span className="min-w-0"><span className="block truncate">{f}</span><span className="block text-xs font-normal text-muted-foreground">{STATES[stateOf(f)!]}</span></span>
                 <span className="text-muted-foreground">{items.filter(it => folderOf(it) === f).length}</span>
               </button>
             ))}
@@ -270,8 +300,13 @@ export default function Page() {
           </div>
         )}
 
-        {folder.length > 0 && (
+        {cur && folder.length > 0 && (
           <>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-semibold">{folderOf(cur)}</h2>
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-sm">{STATES[stateOf(folderOf(cur))!]}</span>
+              <Button className="ml-auto" size="sm" variant="secondary" onClick={toggleDone}>{stateOf(folderOf(cur)) === 'done' ? 'Move back to draft' : 'Mark as done'}</Button>
+            </div>
             <div className="flex flex-wrap gap-3">
               {folder.map((it, i) => (
                 <div className="relative" key={it.id}>
@@ -291,26 +326,34 @@ export default function Page() {
                 <Button variant="outline" startIcon={<SparklesIcon />} onClick={() => write(folder.filter(it => !it.title))}
                   disabled={written.length === folder.length}>Write missing copy</Button>
                 <Button variant="outline" disabled={!written.length} startIcon={<CopyIcon />} onClick={() => copyAll(written)}>Copy all text</Button>
-                <Button variant="ghost" className="ml-auto text-destructive" startIcon={<X />} onClick={() => remove(folder)}>Remove all {folder.length}</Button>
+                <Button variant="ghost" className="ml-auto text-destructive" startIcon={<X />} onClick={removeFolder}>Remove all {folder.length}</Button>
               </div>
             )}
           </>
         )}
+
+        <FillPanel folder={folder} widget={cur ? folderOf(cur) : ''} bg={bg} style={style} onDone={f => setState(f, 'done')} />
 
         {cur && (
           <section className="grid gap-3 rounded-lg border bg-card p-4" aria-label="Landing page copy">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="mr-auto font-semibold">{index + 1}. {cur.tab || 'No name'}</h2>
               <span role="status" className="text-sm text-muted-foreground">{note}</span>
-              <Button size="sm" variant="ghost" disabled={!cur.title && !cur.description} startIcon={<CopyIcon />} onClick={() => copyAll([cur])}>Copy</Button>
+              <Button size="sm" variant="ghost" disabled={!cur.title && !cur.description} startIcon={<CopyIcon />} onClick={() => copyAll([cur])}>Copy both</Button>
               <Button size="sm" variant="secondary" startIcon={<SparklesIcon />} onClick={() => write([cur])}>
                 {cur.title ? 'Rewrite' : 'Write copy'}
               </Button>
             </div>
-            <Input aria-label="Short title" placeholder="Buttons people want to press." value={cur.title} onChange={e => patch({ title: e.target.value })} />
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <Input aria-label="Short title" placeholder="Buttons people want to press." value={cur.title} onChange={e => patch({ title: e.target.value })} />
+              </div>
+              <Button size="sm" variant="outline" disabled={!cur.title} startIcon={<CopyIcon />} onClick={() => copy(cur.title, 'Title')}>Copy title</Button>
+            </div>
             <textarea aria-label="Description" rows={3} value={cur.description} onChange={e => patch({ description: e.target.value })}
               placeholder="Two or three short sentences about what the reader gains."
               className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm" />
+            <Button className="justify-self-end" size="sm" variant="outline" disabled={!cur.description} startIcon={<CopyIcon />} onClick={() => copy(cur.description, 'Description')}>Copy description</Button>
           </section>
         )}
       </main>
@@ -393,5 +436,5 @@ export default function Page() {
         <ImageEditor shot={cur.shots[editing]} name={cur.tab || 'screenshot'} onApply={applyEdit} onClose={() => setEditing(undefined)} />
       )}
     </div>
-  );
+  </>);
 }

@@ -11,6 +11,7 @@ import {
 } from '@/lib/blog';
 import { download, folderOf, hasName, uniqueNames, type Item, type Style } from '@/lib/cards';
 import { isUpdate, keywordsOf, outline, readPlan, unwritten, type Topic } from '@/lib/plan';
+import { problem, toast } from '@/lib/alert';
 import { livePage, writeTopic } from '@/lib/topics';
 import { loadBlogs, loadPlan, saveBlogs, savePlan } from '@/lib/store';
 
@@ -70,15 +71,14 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
   async function addPlan(file?: File) {
     if (!file) return;
     setMsg('');
-    if (!/\.(xlsx|csv)$/i.test(file.name)) { setMsg('Choose an .xlsx or .csv file. In Excel or Google Sheets, save or download it as .xlsx first.'); return; }
+    if (!/\.(xlsx|csv)$/i.test(file.name)) { problem('Choose an .xlsx or .csv file. In Excel or Google Sheets, save or download it as .xlsx first.'); return; }
     try {
       const list = await readPlan(file);
-      if (!list.length) { setMsg(`No topics were found in ${file.name}. It needs a column named proposed_title, title or topic.`); return; }
+      if (!list.length) { problem(`No topics were found in ${file.name}. It needs a column named proposed_title, title or topic.`); return; }
       const done = new Set(plan.filter(t => t.done).map(t => t.id));
       changePlan(list.map(t => (done.has(t.id) ? { ...t, done: true } : t)));
-      setNote(`${list.length} topics added`);
-      setTimeout(() => setNote(''), 3000);
-    } catch { setMsg(`${file.name} could not be read. Open it in Excel, save it again as .xlsx, then try once more.`); }
+      toast(`${list.length} ${list.length === 1 ? 'topic' : 'topics'} added`);
+    } catch { problem(`${file.name} could not be read. Open it in Excel, save it again as .xlsx, then try once more.`); }
   }
   function openTopic(t: Topic) {
     const draft = blogs.find(b => b.topic?.id === t.id);
@@ -106,7 +106,7 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
       return;
     }
     const need = missing(cur.kind, cur.fields);
-    if (need.length) { setMsg(`Fill in first: ${need.join(', ')}.`); return; }
+    if (need.length) { problem(`Fill in first: ${need.join(', ')}.`); return; }
     setMsg('');
     if (cur.body) setUndo({ label: 'Draft rewritten.', blogs, id: cur.id });
     const pics = cur.shots.flatMap(id => { const it = find(id); return it ? [{ id, tab: it.tab, description: it.description }] : []; });
@@ -136,7 +136,7 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
       else await navigator.clipboard.writeText(plain);
       setNote(`${what} copied`);
       setTimeout(() => setNote(''), 2000);
-    } catch { setMsg('Copying was blocked. Select the text and copy it by hand.'); }
+    } catch { problem('Copying was blocked. Select the text and copy it by hand.'); }
   }
 
   // Only screenshots still in the library and used in the draft, in reading order.
@@ -153,7 +153,7 @@ export default function BlogsTab({ items, style, bg, header }: { items: Item[]; 
   async function downloadImages() {
     if (!bg) return;
     for (const [i, it] of used.entries()) {
-      if (!(await download(it, bg, style, names[i]).catch(() => false))) { setMsg(`${names[i]} could not be saved.`); return; }
+      if (!(await download(it, bg, style, names[i]).catch(() => false))) { problem(`${names[i]} could not be saved.`); return; }
       await new Promise(r => setTimeout(r, 300)); // browsers drop downloads fired back to back
     }
   }

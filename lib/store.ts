@@ -48,5 +48,10 @@ const loadList = async <T>(key: string) => (await ask<T[] | undefined>((await op
 const saveList = async (key: string, list: unknown[]) => { await ask((await open()).transaction('meta', 'readwrite').objectStore('meta').put(list, key)); };
 export const loadBlogs = () => loadList<Blog>('blogs');
 export const saveBlogs = (blogs: Blog[]) => saveList('blogs', blogs);
+// Where each widget folder stands. A folder with screenshots and no entry here is a draft.
+export type State = 'part' | 'draft' | 'done';
+export const STATES: Record<State, string> = { part: 'Not finished', draft: 'Draft', done: 'Done' };
+export const loadStates = async () => Object.fromEntries(await loadList<[string, State]>('states')) as Record<string, State>;
+export const saveStates = (s: Record<string, State>) => saveList('states', Object.entries(s));
 export const loadPlan = () => loadList<Topic>('plan');
 export const savePlan = (plan: Topic[]) => saveList('plan', plan);
