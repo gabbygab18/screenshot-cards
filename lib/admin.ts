@@ -40,7 +40,7 @@ async function ready(): Promise<Page> {
   if (bounds.windowState === 'minimized') await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
   await cdp.detach();
   await page.bringToFront();
-  if (signIn()) throw new Error('Sign in to the SociableKIT admin in the Chrome window, then click Fill in SociableKIT again.');
+  if (signIn()) throw new Error('Sign in to the SociableKIT admin in the Chrome window, then try again.');
   if (!onPage(page)) throw new Error('The Features page did not open. Check that your account can open it.');
   return page;
 }

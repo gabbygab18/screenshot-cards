@@ -10,7 +10,7 @@ Captures the settings tabs of a SociableKIT widget, places them on the blue back
 
 To capture several widgets in a row, click **Find my widgets**, tick the ones you want and start. Each widget is saved as a draft when all its sections are captured. Review it, then click **Mark as done**.
 
-To add the finished cards to the SociableKIT admin, open a widget in the library and click **Fill in SociableKIT**. The app fills in the **Add feature** form with the title, description and image. Check it and click **Create** yourself; the app then fills in the next one. Titles that are already in the list are skipped.
+To add the finished cards to the SociableKIT admin, open the **Features** tab and pick a widget. Only its features are listed, each with **Copy title**, **Copy description** and **Add feature**. **Add feature** fills in the **Add feature** form with the title, description and image. Check it and click **Create** yourself. **Add all** goes through them one by one. Titles that are already in the list are skipped.
 
 Copy is written inside the app. No AI account or API key is needed. To change the wording, edit the patterns in `lib/writer.ts`.
 

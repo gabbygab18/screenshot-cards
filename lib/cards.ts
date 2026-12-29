@@ -18,6 +18,7 @@ export type Item = {
   settings: Setting[]; // read from the panel, used to write the copy
   variant: number; // which version of the copy comes next
   title: string; description: string;
+  added?: string; // the title it was added to the SociableKIT admin with
 };
 type Details = Partial<Pick<Item, 'prefix' | 'tab' | 'widget' | 'settings' | 'title' | 'description' | 'variant'>>;
 

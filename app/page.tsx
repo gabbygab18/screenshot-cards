@@ -16,7 +16,7 @@ import { STATES, loadLibrary, loadStates, saveLibrary, saveStates, type State } 
 import { writeCopy, type Setting } from '@/lib/writer';
 import BlogsTab from './BlogsTab';
 import CapturePanel from './CapturePanel';
-import FillPanel from './FillPanel';
+import FeaturesTab from './FeaturesTab';
 import CutEditor from './CutEditor';
 import ImageEditor from './ImageEditor';
 
@@ -39,6 +39,7 @@ export default function Page() {
   const [over, setOver] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [states, setStates] = useState<Record<string, State>>({});
+  const [adding, setAdding] = useState(false); // features are being added to the admin
   const [removed, setRemoved] = useState<{ it: Item; at: number }[]>([]); // the last thing removed, for Undo
   const [editing, setEditing] = useState<number>(); // which shot of the current item is open in the editor
   const [pics, setPics] = useState<{ shots: Shot[]; images: ImageBitmap[] }>();
@@ -247,15 +248,21 @@ export default function Page() {
   const views = (
     <Tabs value={view} onValueChange={setView} className="mb-6">
       <TabsList aria-label="Section" className="w-full">
-        <TabsTrigger value="screenshots" className="flex-1">Screenshots</TabsTrigger>
-        <TabsTrigger value="blogs" className="flex-1">Blogs</TabsTrigger>
+        <TabsTrigger value="screenshots" className="flex-1 px-1.5">Screenshots</TabsTrigger>
+        <TabsTrigger value="features" className="flex-1 px-1.5">Features</TabsTrigger>
+        <TabsTrigger value="blogs" className="flex-1 px-1.5">Blogs</TabsTrigger>
       </TabsList>
     </Tabs>
   );
   // The screenshots view stays alive behind Blogs, so a capture keeps running.
   return (<>
     {view === 'blogs' && <BlogsTab items={items} style={style} bg={bg} header={views} />}
-    <div hidden={view === 'blogs'} className="grid min-h-screen lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)_330px]">
+    {(view === 'features' || adding) && (
+      <FeaturesTab items={items} cur={cur} style={style} bg={bg} header={views} hidden={view !== 'features'} stateOf={stateOf} onBusy={setAdding}
+        onOpen={it => setCurId(it.id)} onEdit={it => { setCurId(it.id); setView('screenshots'); }} onDone={f => setState(f, 'done')}
+        onAdded={it => setItems(all => all.map(x => (x.id === it.id ? { ...x, added: it.title.trim() } : x)))} />
+    )}
+    <div hidden={view !== 'screenshots'} className="grid min-h-screen lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)_330px]">
       <aside className="border-b bg-card p-5 lg:overflow-y-auto lg:border-r lg:border-b-0">
         <h1 className="mb-4 text-lg font-bold">Screenshot cards</h1>
         {views}
@@ -331,8 +338,6 @@ export default function Page() {
             )}
           </>
         )}
-
-        <FillPanel folder={folder} widget={cur ? folderOf(cur) : ''} bg={bg} style={style} onDone={f => setState(f, 'done')} />
 
         {cur && (
           <section className="grid gap-3 rounded-lg border bg-card p-4" aria-label="Landing page copy">
