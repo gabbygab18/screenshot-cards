@@ -6,7 +6,7 @@ import { chromium, type Browser, type CDPSession, type Page } from 'playwright-c
 import * as cursor from './cursor.js';
 import type { Setting } from './writer';
 
-const PORT = 9223; // showit-ai uses 9222
+const PORT = Number(process.env.CARDS_CHROME_PORT ?? 9223); // showit-ai uses 9222
 const START = process.env.SOCIABLEKIT_URL ?? 'https://v2.sociablekit.com/widgets';
 const CHROMES = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',

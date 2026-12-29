@@ -2,14 +2,16 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/glint/button';
 import { CopyIcon, EditIcon, StopIcon, TrashIcon, WindowIcon } from '@/icons/icon';
 import { confirm, problem, success, toast } from '@/lib/alert';
+import type { SiteFeature } from '@/lib/admin';
 import { api } from '@/lib/api';
+import { hasTitle } from '@/lib/feature';
 import { folderOf, hasName, toWebp, uniqueNames, type Item, type Style } from '@/lib/cards';
 import { STATES, type State } from '@/lib/store';
 
 type Props = {
   items: Item[]; cur?: Item; style: Style; bg?: HTMLImageElement; header: ReactNode; hidden: boolean;
   stateOf: (widget: string) => State | undefined;
-  onOpen: (it: Item) => void; onEdit: (it: Item) => void; onAdded: (it: Item) => void; onDone: (widget: string) => void; onBusy: (busy: boolean) => void;
+  onOpen: (it: Item) => void; onEdit: (it: Item) => void; onAdded: (it: Item, added?: boolean) => void; onDone: (widget: string) => void; onBusy: (busy: boolean) => void;
   undoBar: ReactNode; onDelete: (it: Item) => void; onDeleteAll: () => void; // from this app only, never from SociableKIT
 };
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -21,12 +23,14 @@ export default function FeaturesTab({ items, cur, style, bg, header, hidden, sta
   const [step, setStep] = useState('');
   const [result, setResult] = useState({ widget: '', text: '' });
   const [stopping, setStopping] = useState(false);
+  const [site, setSite] = useState<{ widget: string; list: SiteFeature[] }>(); // what is on SociableKIT, while that view is open
   const stop = useRef(false);
   const last = useRef(''); // the title this app sent last, so its own leftover text may be replaced
 
   const widgets = [...new Set(items.map(folderOf))];
   const widget = cur ? folderOf(cur) : '';
   const list = items.filter(it => folderOf(it) === widget);
+  const live = site?.widget === widget ? site.list : undefined;
 
   async function copy(what: string, text: string) {
     try { await navigator.clipboard.writeText(text.trim()); toast(`${what} copied`); } catch { problem('Copying was blocked. Select the text and copy it by hand.'); }
@@ -82,6 +86,21 @@ export default function FeaturesTab({ items, cur, style, bg, header, hidden, sta
     onBusy(false);
   }
 
+  /** Reads the features on SociableKIT, after deleting one of them if it is given. */
+  async function readSite(gone?: SiteFeature) {
+    if (gone && !(await confirm(`Delete "${gone.title}" from ${widget}?`, `It disappears from the live SociableKIT product page right away. This cannot be undone. Slug: ${gone.slug || 'none'}`, 'Delete from SociableKIT'))) return;
+    setStep(gone ? `Deleting "${gone.title}" from SociableKIT.` : `Reading the features of ${widget} on SociableKIT.`);
+    onBusy(true);
+    try {
+      const now = await api<SiteFeature[]>(gone ? 'site-delete' : 'site-features', { widget, key: gone?.key });
+      setSite({ widget, list: now });
+      for (const it of list) if (isAdded(it) && !hasTitle(now.map(f => f.title), it.title)) onAdded(it, false);
+      if (gone) toast('Deleted from SociableKIT');
+    } catch (e) { problem((e as Error).message, gone ? 'Not confirmed as deleted' : undefined); }
+    setStep('');
+    onBusy(false);
+  }
+
   return (
     <div hidden={hidden} className="grid min-h-screen lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)]">
       <aside className="border-b bg-card p-5 lg:overflow-y-auto lg:border-r lg:border-b-0">
@@ -108,20 +127,41 @@ export default function FeaturesTab({ items, cur, style, bg, header, hidden, sta
         {cur ? (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="mr-auto text-xl font-bold">{widget} features</h2>
-              {step ? (
+              <h2 className="mr-auto text-xl font-bold">{widget} features{live && ' on SociableKIT'}</h2>
+              {live ? (
+                <>
+                  <Button variant="outline" disabled={!!step} onClick={() => readSite()}>Refresh</Button>
+                  <Button variant="secondary" disabled={!!step} onClick={() => setSite(undefined)}>Back to app features</Button>
+                </>
+              ) : step.includes('on SociableKIT.') ? null : step ? (
                 <Button variant="outline" disabled={stopping} startIcon={<StopIcon />} onClick={() => { stop.current = true; setStopping(true); }}>{stopping ? 'Stopping' : 'Stop after this one'}</Button>
               ) : (
                 <>
-                  <Button variant="ghost" className="text-destructive" startIcon={<TrashIcon />} onClick={onDeleteAll}>Delete all {list.length}</Button>
+                  <Button variant="ghost" className="text-destructive" startIcon={<TrashIcon />} onClick={onDeleteAll}>Remove all {list.length} from app</Button>
+                  <Button variant="outline" onClick={() => readSite()}>See or delete on SociableKIT</Button>
                   <Button disabled={!bg} startIcon={<WindowIcon />} onClick={() => add(list)}>Add all {list.length}</Button>
                 </>
               )}
             </div>
             <p role="status" className={`text-sm ${step ? 'font-medium' : 'text-muted-foreground'}`}>
-              {step || (result.widget === widget && result.text) || 'Add feature saves the title, description and image to the live product page. Check the text here first.'}
+              {step || (live && `${live.length} ${live.length === 1 ? 'feature is' : 'features are'} on the live product page. Delete removes one from there for good.`) || (result.widget === widget && result.text) || 'Add feature saves the title, description and image to the live product page. Check the text here first.'}
             </p>
-            <ol className="grid gap-3">
+            {live && (
+              <ol className="grid gap-3">
+                {live.map((f, i) => (
+                  <li key={f.key} aria-label={f.slug || f.title} className="flex items-start gap-4 rounded-lg border bg-card p-4">
+                    {/^https?:/.test(f.image) && <img src={f.image} alt="" referrerPolicy="no-referrer" className="w-32 shrink-0 rounded-md border" />}
+                    <div className="grid min-w-0 flex-1 gap-1">
+                      <h3 className="font-semibold">{i + 1}. {f.title}</h3>
+                      <p className="text-sm break-words text-muted-foreground">{f.slug}</p>
+                      <p className="line-clamp-2 max-w-[75ch] text-sm">{f.description}</p>
+                    </div>
+                    <Button size="sm" variant="ghost" className="shrink-0 text-destructive" disabled={!!step} startIcon={<TrashIcon />} onClick={() => readSite(f)}>Delete</Button>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <ol className="grid gap-3" hidden={!!live}>
               {list.map((it, i) => (
                 <li key={it.id} aria-label={it.tab || 'No name'} className="grid items-start gap-4 rounded-lg border bg-card p-4 sm:grid-cols-[180px_minmax(0,1fr)]">
                   <div className="grid aspect-[3750/1963] place-items-center overflow-hidden rounded-md bg-cover p-2" style={{ backgroundImage: 'url(/bg.png)' }}>
@@ -135,7 +175,7 @@ export default function FeaturesTab({ items, cur, style, bg, header, hidden, sta
                       <Button size="sm" variant="outline" disabled={!it.title} startIcon={<CopyIcon />} onClick={() => copy('Title', it.title)}>Copy title</Button>
                       <Button size="sm" variant="outline" disabled={!it.description} startIcon={<CopyIcon />} onClick={() => copy('Description', it.description)}>Copy description</Button>
                       <Button size="sm" variant="ghost" startIcon={<EditIcon />} onClick={() => onEdit(it)}>Edit</Button>
-                      <Button size="sm" variant="ghost" className="text-destructive" disabled={!!step} startIcon={<TrashIcon />} onClick={() => onDelete(it)}>Delete</Button>
+                      <Button size="sm" variant="ghost" className="text-destructive" disabled={!!step} startIcon={<TrashIcon />} onClick={() => onDelete(it)}>Remove from app</Button>
                       <Button size="sm" variant="secondary" className="sm:ml-auto" disabled={!bg || !!step} startIcon={<WindowIcon />} onClick={() => add([it])}>Add feature</Button>
                     </div>
                   </div>

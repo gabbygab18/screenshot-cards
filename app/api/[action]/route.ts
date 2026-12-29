@@ -1,4 +1,4 @@
-import { addFeature, featureState, reopenList } from '@/lib/admin';
+import { addFeature, deleteFeature, featureState, reopenList, siteFeatures } from '@/lib/admin';
 import { capture, closeQueue, open, openWidget, status, widgets } from '@/lib/browser';
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -20,6 +20,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ action:
     }));
     if (action === 'feature-state') return Response.json(await featureState(str(body.widget, 200), str(body.title, 500)));
     if (action === 'feature-list') return Response.json((await reopenList(str(body.widget, 200))) ?? {});
+    if (action === 'site-features') return Response.json(await siteFeatures(str(body.widget, 200)));
+    if (action === 'site-delete') return Response.json(await deleteFeature(str(body.widget, 200), str(body.key, 2000)));
     if (action === 'capture') return Response.json(await capture(str(body.tab, 100)));
     return Response.json({ error: 'Unknown action.' }, { status: 404 });
   } catch (e) {

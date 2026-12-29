@@ -10,7 +10,7 @@ Captures the settings tabs of a SociableKIT widget, places them on the blue back
 
 To capture several widgets in a row, click **Find my widgets**, tick the ones you want and start. Each widget is saved as a draft when all its sections are captured. Review it, then click **Mark as done**.
 
-To add the finished cards to the SociableKIT admin, open the **Features** tab and pick a widget. Only its features are listed, each with **Copy title**, **Copy description** and **Add feature**. **Add feature** fills in the admin's form with the title, description and image and clicks **Create**, so it is saved to the live product page. **Add all** does this for the whole widget after you confirm, and stops if one is not saved. **Delete** removes a feature from this app only, not from SociableKIT. Titles that are already in the list are skipped.
+To add the finished cards to the SociableKIT admin, open the **Features** tab and pick a widget. Only its features are listed, each with **Copy title**, **Copy description** and **Add feature**. **Add feature** fills in the admin's form with the title, description and image and clicks **Create**, so it is saved to the live product page. **Add all** does this for the whole widget after you confirm, and stops if one is not saved. **Remove from app** takes a feature out of this app only. To delete one from the live product page, click **See or delete on SociableKIT**, find it by its title, slug and image, and click **Delete**. That cannot be undone. Titles that are already in the list are skipped.
 
 Copy is written inside the app. No AI account or API key is needed. To change the wording, edit the patterns in `lib/writer.ts`.
 

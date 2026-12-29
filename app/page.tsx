@@ -267,7 +267,7 @@ export default function Page() {
     {(view === 'features' || adding) && (
       <FeaturesTab items={items} cur={cur} style={style} bg={bg} header={views} hidden={view !== 'features'} stateOf={stateOf} onBusy={setAdding} undoBar={undoBar} onDelete={it => remove([it])} onDeleteAll={removeFolder}
         onOpen={it => setCurId(it.id)} onEdit={it => { setCurId(it.id); setView('screenshots'); }} onDone={f => setState(f, 'done')}
-        onAdded={it => setItems(all => all.map(x => (x.id === it.id ? { ...x, added: it.title.trim() } : x)))} />
+        onAdded={(it, added = true) => setItems(all => all.map(x => (x.id === it.id ? { ...x, added: added ? it.title.trim() : undefined } : x)))} />
     )}
     <div hidden={view !== 'screenshots'} className="grid min-h-screen lg:h-screen lg:grid-cols-[260px_minmax(0,1fr)_330px]">
       <aside className="border-b bg-card p-5 lg:overflow-y-auto lg:border-r lg:border-b-0">

@@ -1,5 +1,5 @@
-// Fills in the "Add feature" form of the SociableKIT admin. It adds new features only: it never clicks Edit or Delete, and it clicks Create once per feature.
-import type { Page } from 'playwright-core';
+// Adds features to the SociableKIT admin and deletes them there. It never clicks Edit, and it clicks Create or Delete once per feature.
+import type { Dialog, Page } from 'playwright-core';
 import { connect, open, running } from './browser';
 import { hasTitle, readHeading, sameWidget } from './feature';
 
@@ -48,6 +48,11 @@ async function ready(): Promise<Page> {
 /** Opens the features list of the widget, unless it is open already. */
 async function openList(page: Page, widget: string) {
   let now = await look(page);
+  // The list of another widget only shows features, so it can be closed. A form may hold unsaved text, so that is left alone.
+  if (now.list && !now.add && !sameWidget(now.list.widget, widget)) {
+    await listBox(page).locator('button').filter({ hasText: /^\s*close\s*$/i }).first().click({ timeout: 4000 }).catch(() => {});
+    for (let n = 0; n < 20 && now.any; n++) { await wait(page, 200); now = await look(page); }
+  }
   const other = [now.add, now.list].find(d => d && !sameWidget(d.widget, widget));
   if (other) throw new Error(`The admin page shows ${other.widget}, but these screenshots are in the ${widget} folder. Close that window, or rename the library folder if it is the same widget.`);
   if (now.add || now.list) return;
@@ -121,4 +126,79 @@ export async function reopenList(widget: string) {
   const page = await ready();
   await openList(page, widget);
   await readList(page);
+}
+
+/** One row of the features list. Two features can share a title, so the key also holds the slug, which is unique. */
+export type SiteFeature = { key: string; title: string; slug: string; description: string; image: string };
+const listBox = (page: Page) => page.locator(SEL.dialog).filter({ visible: true }).filter({ has: page.locator(SEL.heading, { hasText: /^\s*features\s*[\u2014\u2013:-]/i }) });
+async function readRows(page: Page): Promise<(SiteFeature & { at: number })[]> {
+  return listBox(page).locator(SEL.row).evaluateAll(els => els.flatMap((e, at) => {
+    const tr = e as HTMLTableRowElement, heads = [...tr.closest('table')!.querySelectorAll<HTMLElement>('thead th')].map(h => h.innerText.trim().toLowerCase());
+    const cell = (name: string) => tr.cells[heads.indexOf(name)] as HTMLElement | undefined;
+    const lines = (cell('title')?.innerText ?? '').split('\n').map(t => t.trim()).filter(Boolean);
+    if (!lines.length) return []; // "No features yet"
+    return [{ at, key: lines.join('\n'), title: lines[0], slug: lines.slice(1).join(' '), description: cell('description')?.innerText.trim() ?? '', image: cell('image')?.querySelector('img')?.src ?? '' }];
+  }));
+}
+const strip = (rows: (SiteFeature & { at: number })[]) => rows.map(({ at: _, ...f }) => f);
+async function listPage(widget: string) {
+  const page = await ready();
+  await openList(page, widget);
+  if (!(await look(page)).list) throw new Error('The Add feature form is open on the admin page. Finish or cancel it, then try again.');
+  const lines = (await readList(page)).filter(Boolean), rows = await readRows(page);
+  if (!rows.length && await listBox(page).locator(SEL.row).locator('button, a').filter({ hasText: /^\s*delete\s*$/i }).count()) throw new Error('The features list looks different from what this app knows, so nothing was changed. Use the admin page itself.');
+  if (lines.some(l => /^loading/i.test(l))) throw new Error('The features list did not finish loading. Try again.');
+  return { page, rows };
+}
+export async function siteFeatures(widget: string): Promise<SiteFeature[]> {
+  return strip((await listPage(widget)).rows);
+}
+
+/** Deletes one feature from the live product page and returns the features that are left. The user has confirmed it in the app. */
+export async function deleteFeature(widget: string, key: string): Promise<SiteFeature[]> {
+  const { page, rows } = await listPage(widget);
+  const hits = rows.filter(r => r.key === key);
+  if (!hits.length) return strip(rows); // deleted already
+  if (hits.length > 1) throw new Error('Two features have the same title and slug, so nothing was deleted. Delete the right one on the admin page.');
+  const rest = rows.filter(r => r.key !== key).map(r => r.key).sort().join('\n\n');
+  const tr = await listBox(page).locator(SEL.row).nth(hits[0].at).elementHandle();
+  const buttons = await tr!.$$('button, a'), names = await Promise.all(buttons.map(b => b.innerText())), del = names.flatMap((n, i) => (/^\s*delete\s*$/i.test(n) ? [i] : []));
+  // Check the row itself once more: this cannot be undone.
+  if (del.length !== 1 || !(await tr!.evaluate((e, k) => [...(e as HTMLTableRowElement).cells].some(c => c.innerText.split('\n').map(t => t.trim()).filter(Boolean).join('\n') === k), key)))
+    throw new Error('The features list changed, so nothing was deleted. Try again.');
+
+  // SociableKIT may ask again in a browser message or in a window of its own.
+  let said = '';
+  const onDialog = (d: Dialog) => {
+    const yes = d.type() === 'alert' || (d.type() === 'confirm' && /delete|remove|sure/i.test(d.message()));
+    if (d.type() === 'alert' || !yes) said = d.message();
+    (yes ? d.accept() : d.dismiss()).catch(() => {});
+  };
+  page.on('dialog', onDialog);
+  try {
+    await buttons[del[0]].click({ timeout: 8000, noWaitAfter: true });
+    const asks = page.locator('.modal, .swal2-popup, [role="dialog"], [role="alertdialog"]').filter({ visible: true }).filter({ hasNot: page.locator(SEL.row) }).filter({ hasText: /delete|remove|sure/i });
+    let answered = false, steady = 0, away = 0, after = 0;
+    for (let n = 0; n < 80; n++) {
+      await wait(page, 250);
+      if (said && ++after > 20) break; // it gave a message and the feature is still there 5 seconds later
+      try {
+        if (!answered) {
+          const yes = asks.last().locator('button, a').filter({ hasText: /^\s*(yes\b.*|delete|delete feature|confirm|remove|ok)\s*$/i });
+          if (await asks.count() && await yes.count() === 1) { answered = true; await yes.click({ timeout: 3000, noWaitAfter: true }); continue; }
+        }
+        const list = (await look(page)).list;
+        if (!list || !sameWidget(list.widget, widget)) {
+          if (++away >= 8 && !(await asks.count())) { away = 0; await openList(await ready(), widget); } // deleting closed the list or reloaded the page
+          continue;
+        }
+        away = 0;
+        // The list is empty for a moment while it reloads, so every other feature must still be there.
+        const now = await readRows(page), same = now.map(r => r.key).sort().join('\n\n') === rest && !list.lines.some(l => /^loading/i.test(l));
+        steady = same ? steady + 1 : 0;
+        if (steady >= (rest ? 2 : 8)) return strip(now);
+      } catch (e) { if (!/context|navigat|detached|closed/i.test((e as Error).message)) throw e; } // the page is reloading
+    }
+  } finally { page.off('dialog', onDialog); }
+  throw new Error(said ? `SociableKIT said: ${said}` : 'It is not clear that the feature was deleted. Look at the Chrome window: SociableKIT may be asking something there. Then click Refresh.');
 }
